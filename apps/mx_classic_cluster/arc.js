@@ -356,9 +356,14 @@ function needleSprite(o) {
 /* ---------- the readout panels: cells redrawn one at a time, only their rectangles sent ---------- */
 
 class Panel {
-    constructor(w, h) { this.cv = new Canvas(w, h).clear([0, 0, 0, 0]); this.sig = {}; this.rects = []; this.whole = true; }
-    /** Draw cell `key` (rectangle q) with draw(cv) when its signature changed. */
+    constructor(w, h) { this.cv = new Canvas(w, h).clear([0, 0, 0, 0]); this.sig = {}; this.rects = []; this.whole = true; this.at = {}; }
+    /**
+     * Draw cell `key` (rectangle q) with draw(cv) when its signature changed. Its drawing first clears q, so no two
+     * cells may overlap: a cell cleared over another's corner would leave it cut until that one changes (the MPH
+     * under the speed, before 0.18.1). this.at keeps each cell's rectangle (the self-check tests them).
+     */
     cell(key, q, sig, draw) {
+        this.at[key] = q;
         if (this.sig[key] === sig) return;
         this.sig[key] = sig;
         clearRect(this.cv, q);
@@ -400,6 +405,7 @@ function tabular(p, key, q, x, base, val, size, col, unit) {
     const uw = unit ? Math.ceil(cv.textWidth(unit, 22, { font: 'orbm', literal: true })) : 0;
     const total = widths.reduce((t, w) => t + w, 0) + (unit ? 12 + uw : 0);
     const layout = chars.map((c) => (c === '.' ? '.' : 'd')).join('') + '|' + unit + '|' + col;
+    if (p.at) p.at[key] = q;
     if (p.sig[key] !== layout) {
         p.sig[key] = layout;
         clearRect(cv, q);
@@ -422,6 +428,7 @@ function tabular(p, key, q, x, base, val, size, col, unit) {
  */
 function gpuTabular(p, key, q, x, base, val, size, col, unit) {
     const cv = p.cv, str = String(val), chars = [...str], G = p.gpu[key];
+    if (p.at) p.at[key] = q;
     const dw = figW(cv, size), uw = unit ? Math.ceil(cv.textWidth(unit, 22, { font: 'orbm', literal: true })) : 0;
     const total = chars.length * dw + (unit ? 12 + uw : 0), xx = Math.round(x - total / 2) + chars.length * dw;
     // the unit moves only when the figures' count does; then only its old and new place are sent
@@ -450,16 +457,46 @@ function drawLeft(p, v) {
     tabular(p, 'oil', ROW.v1, X, ROW.b1, v.oil, TEMP_FIG, v.oilWarn ? ORANGE : WHITE, v.tu);
     p.cell('lbl2', { x: 0, y: 196, w: 540, h: 40 }, 'x', (cv) => LBL(cv, X, ROW.l2, 'COOLANT'));
     tabular(p, 'cool', ROW.v2, X, ROW.b2, v.cool, TEMP_FIG, v.coolWarn ? ORANGE : WHITE, v.tu);
-    const fb = v.fuel == null ? -1 : Math.round(Math.max(0, Math.min(1, v.fuel)) * 40);
-    p.cell('bar', { x: 90, y: ROW.bar.y - 8, w: 360, h: 26 }, String(fb), (cv) => {
+    const fb = v.fuel == null ? -1 : Math.round(Math.max(0, Math.min(1, v.fuel)) * 40), low = !!v.lowFuel;
+    p.cell('bar', { x: 90, y: ROW.bar.y - 8, w: 360, h: 26 }, fb + '|' + low, (cv) => {
         const b = ROW.bar;
         cv.roundRect(b.x, b.y, b.w, 10, 5, '#1e2126');
-        if (fb >= 0) cv.roundRect(b.x, b.y, Math.max(10, b.w * fb / 40), 10, 5, fb <= 5 ? ORANGE : WHITE);
+        if (fb >= 0) cv.roundRect(b.x, b.y, Math.max(10, b.w * fb / 40), 10, 5, low ? AMBER : fb <= 5 ? ORANGE : WHITE);
         for (let k = 1; k < 4; k++) cv.fillRect(b.x + b.w * k / 4 - 1.5, b.y - 2, 3, 14, '#000000');
-        cv.text('E', b.x - 16, b.y + 11, 18, DIM, { font: 'orbm', align: 'right', literal: true });
+        cv.text('E', b.x - 16, b.y + 11, 18, low ? AMBER : DIM, { font: 'orbm', align: 'right', literal: true });
         cv.text('F', b.x + b.w + 16, b.y + 11, 18, DIM, { font: 'orbm', literal: true });
     });
-    p.cell('range', ROW.foot, v.range, (cv) => cv.text(v.range, X, ROW.fb, 26, WHITE, { font: 'orb', align: 'center', literal: true }));
+    p.cell('range', ROW.foot, v.range + '|' + low, (cv) => {
+        if (!low) return cv.text(v.range, X, ROW.fb, 26, WHITE, { font: 'orb', align: 'center', literal: true });
+        // low fuel (0.18.1): amber, a pump before it, the pair centred
+        const tw = cv.textWidth(v.range, 26, { font: 'orb', literal: true }), w = 26 + 12 + tw, x0 = Math.round(X - w / 2);
+        pumpIcon(cv, x0, ROW.fb - 24, AMBER);
+        cv.text(v.range, x0 + 38, ROW.fb, 26, AMBER, { font: 'orb', literal: true });
+    });
+}
+
+/*
+ * Warning states (0.18.1), which the stock cluster shows and this one hides: low fuel (the range under 40 miles,
+ * 64 km, or without a range the tank under a tenth): the range, its bar and E amber with a pump icon; ice (outside
+ * 3 °C / 37 °F or colder, as BMW's own warning): the outside temperature ice blue with a snowflake.
+ */
+const AMBER = [255, 170, 20], ICE = [120, 200, 255];
+const LOW_RANGE_KM = 64.4, ICE_C = 3;
+/** A fuel pump, 26 x 24 px, its top left at (x, y). */
+function pumpIcon(cv, x, y, col) {
+    cv.strokeRoundRect(x + 1, y + 1, 15, 22, 2, 2.5, col);
+    cv.fillRect(x + 4, y + 5, 9, 6, col);
+    cv.fillRect(x - 1, y + 21.5, 19, 2.5, col);
+    cv.polyline([[x + 16, y + 7], [x + 21, y + 11], [x + 21, y + 19], [x + 24, y + 19], [x + 24, y + 5], [x + 21, y + 2]], 2.2, col);
+}
+/** A snowflake of radius r centred on (x, y): three bars, a V at each end's two thirds. */
+function flakeIcon(cv, x, y, r, col) {
+    for (let k = 0; k < 6; k++) {
+        const a = k * Math.PI / 3, sx = Math.sin(a), cy = Math.cos(a);
+        cv.line(x, y, x + r * sx, y - r * cy, 2, col);
+        const px = x + r * 0.62 * sx, py = y - r * 0.62 * cy;
+        for (const d of [0.7, -0.7]) cv.line(px, py, px + r * 0.38 * Math.sin(a + d), py - r * 0.38 * Math.cos(a + d), 1.8, col);
+    }
 }
 
 /** Boost / torque / odometer. v: { boost, torque (strings), tq ('LB-FT'), odo, peak ('PEAK 19' or '') } */
@@ -532,7 +569,7 @@ function drawRightBar(p, v) {
 function drawRight(p, v) {
     if (v.bar) return drawRightBar(p, v);
     const X = 270, B = boostRow(v.torque != null), d = B.d;
-    p.cell('lbl', { x: 0, y: d, w: 540, h: 60 }, 'x', (cv) => LBL(cv, X, B.l, 'BOOST'));
+    p.cell('lbl', { x: 140, y: 20 + d, w: 220, h: 36 }, 'x', (cv) => LBL(cv, X, B.l, 'BOOST'));     // clear of the peak's cell (0.18.1)
     tabular(p, 'boost', B.v, X, B.b, v.boost, 96, WHITE, 'PSI');
     // the drive's peak boost, small and dim on the label's line, right of it; nothing until there is one
     p.cell('peak', { x: 360, y: 26 + d, w: 170, h: 28 }, v.peak || '', (cv) => { if (v.peak) cv.text(v.peak, 372, 46 + d, 16, ORANGE_DIM, { font: 'orbm', literal: true, spacing: 3 }); });
@@ -550,7 +587,12 @@ function drawStrip(p, v) {
     // 0.12.0: smaller (20 px, was 26) and the drive mode's cell wider (360 px), so "SPORT PLUS" fits;
     // a mode name that still wouldn't is drawn smaller rather than cut
     // (0.15.7: no grey rule above the row)
-    p.cell('out', { x: 0, y: 8, w: 220, h: 44 }, v.outside, (cv) => cv.text(v.outside, 110, 38, 20, WHITE, { font: 'orb', align: 'center', literal: true }));
+    p.cell('out', { x: 0, y: 8, w: 220, h: 44 }, v.outside + '|' + !!v.ice, (cv) => {
+        if (!v.ice) return cv.text(v.outside, 110, 38, 20, WHITE, { font: 'orb', align: 'center', literal: true });
+        const tw = cv.textWidth(v.outside, 20, { font: 'orb', literal: true }), x0 = Math.round(110 - (20 + 8 + tw) / 2);   // ice: blue, a flake before it
+        flakeIcon(cv, x0 + 10, 31, 9.5, ICE);
+        cv.text(v.outside, x0 + 28, 38, 20, ICE, { font: 'orb', literal: true });
+    });
     p.cell('mode', { x: 220, y: 8, w: 360, h: 44 }, v.mode + '|' + v.theme, (cv) => {
         let size = 20;
         while (size > 12 && cv.textWidth(v.mode, size, { font: 'orb', literal: true, spacing: 3 }) > 340) size -= 2;
@@ -564,8 +606,10 @@ function drawStrip(p, v) {
 
 /** Gear and speed inside the tach. v: { gear, speed, unit } */
 /* the centre (0.13.5): the speed large in the middle, its unit under it, the gear under that */
-const CENTRE_SPEED = { x: 0, y: 30, w: 300, h: 150 }, CENTRE_SPEED_BASE = 160;
-const CENTRE_UNIT = { x: 60, y: 166, w: 180, h: 30 }, CENTRE_UNIT_BASE = 188;
+// the speed's box ends 8 px under its baseline and MPH's starts there (0.18.1: they overlapped by 14 px, and a
+// change of the speed's figure count, 9 -> 10 mph, cleared the top of MPH where the speed is drawn on the panel)
+const CENTRE_SPEED = { x: 0, y: 30, w: 300, h: 138 }, CENTRE_SPEED_BASE = 160;
+const CENTRE_UNIT = { x: 60, y: 168, w: 180, h: 30 }, CENTRE_UNIT_BASE = 188;
 const CENTRE_GEAR = { x: 30, y: 200, w: 240, h: 80 }, CENTRE_GEAR_BASE = 264, CENTRE_GEAR_SIZE = 64;
 function drawCentre(p, v) {
     tabular(p, 'speed', CENTRE_SPEED, 150, CENTRE_SPEED_BASE, v.speed, 118, WHITE, '');
@@ -634,7 +678,7 @@ function roundD(cv, f, g, dx, dy, k, col) {
 
 module.exports = {
     bigText, needleSprite, gridBackground, duskBackground, duskTopBackground, background, BACKGROUNDS, BG_W, BG_H,
-    THEMES, themeOf, tintBackground, BOOST_DROP, boostRow, BOOST_BAR, boostBarU, drawBoostBar, TEMP_FIG, NOTCH_SCALE, STRIP_TOP, GEAR_WINDOW, OPEN_SCALE, LETTER_TOP, LETTER_WINDOW, stripOpen, stripShrinks, stripTop, stripCovers, DW, DH, DCX, DCY, R, NL, NUM_BOX, NEEDLE_IN, arcLayout, arcFace, numerals, numeralLevels, pasteNumeral, faceWith, arcFx,
+    THEMES, themeOf, tintBackground, AMBER, ICE, LOW_RANGE_KM, ICE_C, BOOST_DROP, boostRow, BOOST_BAR, boostBarU, drawBoostBar, TEMP_FIG, NOTCH_SCALE, STRIP_TOP, GEAR_WINDOW, OPEN_SCALE, LETTER_TOP, LETTER_WINDOW, stripOpen, stripShrinks, stripTop, stripCovers, DW, DH, DCX, DCY, R, NL, NUM_BOX, NEEDLE_IN, arcLayout, arcFace, numerals, numeralLevels, pasteNumeral, faceWith, arcFx,
     Panel, drawLeft, drawRight, drawStrip, drawCentre,
-    CENTRE_GEAR, CENTRE_SPEED, CENTRE_SPEED_BASE, CENTRE_GEAR_BASE, CENTRE_GEAR_SIZE, R_PROG, W_PROG, R_LIGHTS, W_LIGHTS, NUM_SIZE, NUM_GROW, NUM_REACH, ROW, figW, WHITE, ORANGE, DIM, NEEDLE_RED,
+    CENTRE_GEAR, CENTRE_SPEED, CENTRE_SPEED_BASE, CENTRE_UNIT, CENTRE_GEAR_BASE, CENTRE_GEAR_SIZE, R_PROG, W_PROG, R_LIGHTS, W_LIGHTS, NUM_SIZE, NUM_GROW, NUM_REACH, ROW, figW, WHITE, ORANGE, DIM, NEEDLE_RED,
 };

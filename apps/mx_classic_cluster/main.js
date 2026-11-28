@@ -213,7 +213,7 @@ mgu.run({
             const dist = (km) => (km === null ? '---' : commas(Math.round(s.units === 'kmh' ? km : km / 1.609344)));
             const du = s.units === 'kmh' ? 'km' : 'mi';
             const demo = d.demo && s.demo;
-            const info = { modeText: demo ? 'Sport' : modeText, rangeText: (demo ? '312' : dist(rangeKm)) + ' ' + du, odoText: (demo ? '23,817' : dist(odoKm)) + ' ' + du,
+            const info = { modeText: demo ? 'Sport' : modeText, rangeText: (demo ? '312' : dist(rangeKm)) + ' ' + du, rangeKm: demo ? 502 : rangeKm, odoText: (demo ? '23,817' : dist(odoKm)) + ' ' + du,
                 // slow values: shown while they are recent, whatever the engine is doing
                 outsideC: demo ? 18 : outsideC,     // the car sends it only when it changes: the last one stays true
                 iatC: demo ? 34 : (now - iatAt < IAT_STALE_MS ? iatC : null) };
@@ -227,7 +227,7 @@ mgu.run({
                 speed, rpm: d.demo ? d.rpm || 0 : rpmNow, rpmSeq: d.demo ? null : rpmSeq, rpmEvery, fuel, oil: oilDial, oilC, boostPsi, boost: boostPsi === null ? null : boostPsi / F.BOOST_MAX,
                 coolC, torqueNm: typeof d.torque === 'number' ? d.torque : null,
                 speedText: String(Math.round(speed)), gearText: gearText(d, gm), live: !d.demo,
-                rangeText: info.rangeText, odoText: info.odoText, modeText: info.modeText, outsideC: info.outsideC, iatC: info.iatC,
+                rangeText: info.rangeText, rangeKm: info.rangeKm, odoText: info.odoText, modeText: info.modeText, outsideC: info.outsideC, iatC: info.iatC,
             };
         };
         setInterval(() => cluster.update(read()), 1000 / 30);

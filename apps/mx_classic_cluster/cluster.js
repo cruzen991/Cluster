@@ -990,10 +990,11 @@ function arcTexts(s, v, sweep) {
     const up = (x) => String(x == null ? '' : x).toUpperCase();
     return {
         centre: { gear: sweep ? '88' : (v.gearText || '-'), speed: sweep ? '888' : (v.speedText == null ? '---' : fit(String(v.speedText), 3, '---')), unit: s.units === 'kmh' ? 'KM/H' : 'MPH' },
-        left: { oil: T(v.oilC), cool: T(v.coolC), tu, oilWarn: v.oilC >= 130, coolWarn: v.coolC >= 112, fuel: v.fuel, range: up(v.rangeText || '---') },
+        left: { oil: T(v.oilC), cool: T(v.coolC), tu, oilWarn: v.oilC >= 130, coolWarn: v.coolC >= 112, fuel: v.fuel, range: up(v.rangeText || '---'),
+            lowFuel: v.rangeKm != null && isFinite(v.rangeKm) ? v.rangeKm < A.LOW_RANGE_KM : v.fuel != null && isFinite(v.fuel) && v.fuel < 0.1 },
         right: { boost, torque: s.torqueShow && s.boostStyle !== 'bar' ? tq : null, tq: lb ? 'LB-FT' : 'NM', odo: up(v.odoText || '---'), peak: v.peakPsi >= 1 ? 'PEAK ' + Math.round(v.peakPsi) : '',
             bar: s.boostStyle === 'bar', psi: sweep ? A.BOOST_BAR.max : v.boostPsi, peakPsi: sweep ? 0 : v.peakPsi },
-        strip: { outside: T(v.outsideC) === '--' ? '--' : T(v.outsideC) + tu, mode: up(v.modeText) || 'DRIVE', theme: A.themeOf(v.modeText), intake: T(v.iatC) === '--' ? '--' : T(v.iatC) + tu },
+        strip: { outside: T(v.outsideC) === '--' ? '--' : T(v.outsideC) + tu, mode: up(v.modeText) || 'DRIVE', theme: A.themeOf(v.modeText), ice: v.outsideC != null && isFinite(v.outsideC) && v.outsideC <= A.ICE_C, intake: T(v.iatC) === '--' ? '--' : T(v.iatC) + tu },
     };
 }
 

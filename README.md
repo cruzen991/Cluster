@@ -17,6 +17,8 @@ tachometer in the middle, the speed and gear inside it, and big readouts either 
 - **Right:** boost, with the drive's peak beside its label, and the odometer. Optionally boost as
   [a number and a segmented bar](docs/arc-boost-bar.png) (0-25 psi, a segment a psi, red from 21, the peak an orange marker over it).
 - **Bottom row:** outside temperature, drive mode and intake air temperature.
+- **Warnings the stock cluster would show:** low fuel (range under 40 miles): the range, its bar and E turn amber
+  with a pump icon; ice (outside 37 °F / 3 °C or colder): the outside temperature turns ice blue with a snowflake.
 - **Drive-mode colours:** the needle, the lit rev arc, the background's glow and the mode's name follow the drive
   mode: [orange in Comfort, red in Sport and Sport Plus, blue in Eco Pro](docs/arc-modes.png) (red in Adaptive).
   The redline marks, shift lights and boost bar keep their colours. A mode change re-sends those pictures, about

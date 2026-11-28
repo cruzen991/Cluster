@@ -937,6 +937,62 @@ function barDrive(done) {
     assert(blue > 50, 'ECO PRO in blue');
 }
 
+/* 0.18.1: no two cells of a panel overlap (a cell's drawing clears its box: an overlap cut the MPH under the speed) */
+{
+    const A = require('./arc');
+    const fam = (k) => k.split('#')[0];
+    const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    const vals = {
+        drawLeft: [{ oil: '208', cool: '194', tu: '°F', fuel: 0.04, range: '38 MI', lowFuel: true }, { oil: '--', cool: '100', tu: '°C', fuel: 0.6, range: '212 MI' }],
+        drawRight: [{ boost: '12', torque: null, tq: 'LB-FT', odo: '41,820 MI', peak: 'PEAK 18' }, { boost: '12', torque: '350', tq: 'LB-FT', odo: '41,820 MI', peak: '' },
+            { bar: true, boost: '12', psi: 12, peak: 'PEAK 18', peakPsi: 18, odo: '41,820 MI', torque: null }],
+        drawCentre: [{ gear: 'D4', speed: '888', unit: 'MPH' }, { gear: 'S4', speed: '0', unit: 'KM/H' }],
+        drawStrip: [{ outside: '34°F', ice: true, mode: 'SPORT PLUS', theme: 'red', intake: '95°F' }],
+    };
+    for (const [fn, list] of Object.entries(vals)) for (const v of list) for (const gpu of [false, true]) {
+        const p = new A.Panel(fn === 'drawStrip' ? 800 : fn === 'drawCentre' ? 300 : 540, fn === 'drawStrip' ? 60 : 500);
+        if (gpu) p.gpu = { speed: {}, gear: {}, oil: {}, cool: {}, boost: {}, torque: {}, boostBar: {} };
+        A[fn](p, v);
+        // each cell drawn again on its own (as when its value changes) must leave the panel as it was: its clear
+        // takes nothing of another cell's
+        const whole = Buffer.from(p.cv.d);
+        for (const f of new Set(Object.keys(p.at).map(fam))) {
+            Object.keys(p.sig).forEach((k) => { if (fam(k) === f) delete p.sig[k]; });
+            if (gpu && p.gpu[f]) { p.gpu[f].unitSig = null; }
+            A[fn](p, v);
+            assert(Buffer.compare(whole, Buffer.from(p.cv.d)) === 0, fn + ': drawing ' + f + ' again changed the panel');
+        }
+    }
+    // the case itself: the speed from 888 (the sweep) to 0, drawn on the panel: MPH whole afterwards
+    const p = new A.Panel(300, 300), U = A.CENTRE_UNIT;
+    A.drawCentre(p, { gear: 'D4', speed: '888', unit: 'MPH' });
+    const ink = () => { let n = 0; for (let y = U.y; y < U.y + U.h; y++) for (let x = U.x; x < U.x + U.w; x++) if (p.cv.d[(y * 300 + x) * 4 + 3] > 128) n++; return n; };
+    const before = ink();
+    A.drawCentre(p, { gear: 'D4', speed: '0', unit: 'MPH' });
+    assert(before > 100 && ink() === before, 'MPH whole after 888 -> 0: ' + before + ' / ' + ink());
+}
+
+/* warning states: low fuel, ice */
+{
+    const A = require('./arc'), { arcTexts } = require('./cluster');
+    const t = (v) => arcTexts({ tempUnit: 'f', units: 'mph' }, v, false);
+    assert(t({ rangeKm: 60, fuel: 0.5 }).left.lowFuel && !t({ rangeKm: 70, fuel: 0.05 }).left.lowFuel, 'by the range when there is one');
+    assert(t({ rangeKm: null, fuel: 0.05 }).left.lowFuel && !t({ fuel: 0.2 }).left.lowFuel && !t({}).left.lowFuel, 'else by the tank');
+    assert(t({ outsideC: 3 }).strip.ice && t({ outsideC: -10 }).strip.ice && !t({ outsideC: 3.5 }).strip.ice && !t({ outsideC: null }).strip.ice, 'ice at 3 C / 37 F');
+    const count = (cv, q, col) => { let n = 0; for (let y = q.y; y < q.y + q.h; y++) for (let x = q.x; x < q.x + q.w; x++) { const i = (y * cv.w + x) * 4; if (cv.d[i + 3] > 200 && Math.abs(cv.d[i] - col[0]) < 30 && Math.abs(cv.d[i + 1] - col[1]) < 30 && Math.abs(cv.d[i + 2] - col[2]) < 30) n++; } return n; };
+    const L = new A.Panel(540, 500);
+    A.drawLeft(L, { oil: '208', cool: '194', tu: '°F', fuel: 0.04, range: '38 MI', lowFuel: true });
+    assert(count(L.cv, { x: 0, y: 436, w: 540, h: 56 }, A.AMBER) > 150, 'the range amber');
+    const pumpCols = (() => { let n = 0; for (let x = 0; x < 230; x++) for (let y = 450; y < 480; y++) if (L.cv.d[(y * 540 + x) * 4 + 3] > 200) { n++; break; } return n; })();
+    assert(pumpCols > 15, 'a pump before the range');
+    const N = new A.Panel(540, 500);
+    A.drawLeft(N, { oil: '208', cool: '194', tu: '°F', fuel: 0.6, range: '212 MI' });
+    assert.strictEqual(count(N.cv, { x: 0, y: 380, w: 540, h: 112 }, A.AMBER), 0, 'no amber when not low');
+    const S = new A.Panel(800, 60);
+    A.drawStrip(S, { outside: '34°F', ice: true, mode: 'SPORT', theme: 'red', intake: '95°F' });
+    assert(count(S.cv, { x: 0, y: 8, w: 220, h: 44 }, A.ICE) > 120, 'the outside temperature ice blue');
+}
+
 /* the background in a mode's colour: the red glow becomes the colour, the greys stay, red is the picture itself */
 {
     const A = require('./arc');
