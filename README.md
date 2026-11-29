@@ -111,7 +111,7 @@ picture flickering. Built in:
 | Speed | `Vehicle2.statusCarSpeed2` |
 | Gear | `VehicleInformation.statusGearboxDrive`; S and manual from `MDrive.dataDisplayGearbox` (the gearbox's own display data) if the car sends it, else from the lever (`BasicDataSet`) and paddles (`FES.operationPaddleSwitch`): manual entered from D by a paddle is taken to end 8 s after the last tap |
 | Oil, coolant (refreshed every 10 s) | `CDS.statusEngineTemperature` |
-| Boost and its peak | `FES` `displayBoostPressure` (x 0.01 bar, gauge); the peak ignores samples over 35 psi and resets after the engine has been off a minute |
+| Boost and its peak | `FES` `displayBoostPressure` (x 0.01 bar, gauge); the peak ignores samples over 35 psi and resets after the engine has been off a minute. While the engine's torque (`FES.statusActualValueTorque2`) shows the throttle shut or shutting, the boost shown can fall but not rise: the jump in the figure when the throttle snaps shut is not shown, nor taken as the peak |
 | Fuel, range, odometer | `KombiIF.statusRangeTankStatus` |
 | Drive mode | `FES.statusFESVehicleDynamicSwitchHMI` |
 | Outside temperature | `EnvironmentalInformation.ExteriorTemperature` |
@@ -155,6 +155,7 @@ The signal decoding is the idrive7-apps kit's (`kit/runtime/car.js`).
 | `apps/mx_classic_cluster/main.js` | the app: car data, on/off, safety, its own screen |
 | `apps/mx_classic_cluster/rpmsource.js` | which engine-speed signal drives the needle |
 | `apps/mx_classic_cluster/gearmode.js` | D / S / manual for the gear readout |
+| `apps/mx_classic_cluster/boostgate.js` | the boost shown: no jump when the throttle shuts |
 | `apps/mx_classic_cluster/faces.js`, `fx.js` | drawing helpers and the moving parts (also the older styles' code, unused) |
 | `apps/mx_classic_cluster/guard.js` | turns the cluster off by itself after repeated failures |
 | `apps/mx_classic_cluster/modes.js` | the drive mode as text |

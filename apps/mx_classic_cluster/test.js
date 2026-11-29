@@ -937,6 +937,38 @@ function barDrive(done) {
     assert(blue > 50, 'ECO PRO in blue');
 }
 
+/* 0.18.2: boost shown: the jump when the throttle shuts is not shown, nor taken as the peak */
+{
+    const { BoostGate, STALE_MS } = require('./boostgate');
+    // a pull at 15 psi, then a lift: the torque falls away over ~150 ms; the car's figure jumps to 22, then falls
+    const g = new BoostGate(); let t = 0; const shown = [];
+    const step = (nm, psi) => { t += 50; if (nm !== null) g.torque(nm, t); shown.push(g.show(psi, t)); };
+    for (let i = 0; i < 10; i++) step(420, 15);
+    step(260, 15.5);        // shutting: lost 38 % in 50 ms (not yet under 40 Nm)
+    step(120, 19);          // the jump starts
+    step(0, 22);
+    step(0, 21);
+    step(0, 12);
+    step(0, 4);
+    step(0, 1);
+    assert(Math.max(...shown.slice(10)) <= 15.0001, 'never over the pull\'s 15 after the lift: ' + shown.slice(10));
+    assert.strictEqual(shown[shown.length - 1], 1, 'and falling with the figure');
+    // back on the throttle: shown as it comes again
+    step(150, 3); step(380, 9); step(420, 14);
+    assert.deepStrictEqual(shown.slice(-3), [3, 9, 14]);
+    // a pull rising normally is never held back
+    const g2 = new BoostGate(); let t2 = 0;
+    [[200, 2], [300, 6], [380, 11], [420, 16], [430, 17]].forEach(([nm, psi]) => { t2 += 50; g2.torque(nm, t2); assert.strictEqual(g2.show(psi, t2), psi); });
+    // no torque, or an old one: as it comes
+    const g3 = new BoostGate();
+    assert.strictEqual(g3.show(20, 1000), 20);
+    g3.torque(0, 1000); assert.strictEqual(g3.show(25, 1000 + STALE_MS + 1), 25, 'a stale torque gates nothing');
+    assert.strictEqual(g3.show(null, 5000), null);
+    // a gentle lift (cruise, light torque) holds nothing that was not there
+    const g4 = new BoostGate();
+    g4.torque(30, 0); assert.strictEqual(g4.show(0, 0), 0); g4.torque(25, 50); assert.strictEqual(g4.show(2, 50), 0, 'no rise with the throttle shut');
+}
+
 /* 0.18.1: no two cells of a panel overlap (a cell's drawing clears its box: an overlap cut the MPH under the speed) */
 {
     const A = require('./arc');

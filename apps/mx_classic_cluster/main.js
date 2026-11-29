@@ -35,6 +35,7 @@ const IAT_MS = 2000;               // intake air temperature: one read from the 
 const IAT_STALE_MS = 15000;        // and shown as -- when the last good one is older than this
 const { modeOf, boostPsiOf } = require('./modes');
 const { GearMode } = require('./gearmode');
+const { BoostGate } = require('./boostgate');
 
 mgu.run({
     async start(ctx) {
@@ -72,6 +73,7 @@ mgu.run({
         // boost: the sport display's boost pressure (FES statusSwitchDriveDynamicSport2), raw x 0.01 bar,
         // 255 = no value; the scaling is the idrive7-apps Live Data app's (marked "scale?" there)
         let boostBar = null, boostAt = 0;
+        const gate = new BoostGate();          // 0.18.2: no overboost shown when the throttle shuts (boostgate.js)
         // outside temperature (raw x 0.5 - 40 deg C, 255 = none; the kit apps' scaling), for the arc style
         let outsideC = null, outsideAt = 0;
         const gm = new GearMode();
@@ -93,7 +95,7 @@ mgu.run({
             if (seenVals[k] || Object.keys(seenVals).length > 40) return;
             seenVals[k] = true; log.info(what + ' ' + JSON.stringify(raw));
         };
-        // no torque readout: the car's torque is not subscribed to, so its updates (many a second) cost nothing
+        // no torque readout; the car's torque is read only to see the throttle shut (boostgate.js)
         const car = new Car(ctx, ['rpm', 'speed', 'temps', 'gear'], {
             [ENV]: { ExteriorTemperature: (v) => {
                 const r = v && v.temperatureExterior;
@@ -123,6 +125,10 @@ mgu.run({
                     const raw = v && v.actualValueModeDrivingExperience, m = modeOf(raw);
                     if (m !== modeText && m !== null) log.info('drive mode ' + JSON.stringify(raw) + ' -> ' + m);
                     if (m !== null) modeText = m;
+                },
+                statusActualValueTorque2: (v) => {
+                    const r = v && v.actualValueTorqueCrankshaft;          // x 0.5 - 1023.5 Nm; from 4095 invalid
+                    if (typeof r === 'number' && r >= 0 && r < 4095) gate.torque(Math.max(0, r * 0.5 - 1023.5), Date.now());
                 },
                 statusSwitchDriveDynamicSport2: (v) => {
                     const b = v && v.displayBoostPressure;
@@ -222,7 +228,7 @@ mgu.run({
             const { oilC, coolC } = heldTemps(d, now);
             const oilDial = oilC === null ? null : s.tempUnit === 'f' ? ((oilC * 9 / 5 + 32) - 120) / 180 : (oilC - 50) / 100;
             const fuel = d.demo ? 0.62 : fuelL === null ? null : fuelL / s.tank;
-            const boostPsi = d.demo ? Math.max(0, Math.min(19, ((d.rpm || 0) - 1500) / 3500 * 19)) : boostPsiOf(boostBar, boostAt, now, s.boostRef);
+            const boostPsi = d.demo ? Math.max(0, Math.min(19, ((d.rpm || 0) - 1500) / 3500 * 19)) : gate.show(boostPsiOf(boostBar, boostAt, now, s.boostRef), now);
             return {
                 speed, rpm: d.demo ? d.rpm || 0 : rpmNow, rpmSeq: d.demo ? null : rpmSeq, rpmEvery, fuel, oil: oilDial, oilC, boostPsi, boost: boostPsi === null ? null : boostPsi / F.BOOST_MAX,
                 coolC, torqueNm: typeof d.torque === 'number' ? d.torque : null,
