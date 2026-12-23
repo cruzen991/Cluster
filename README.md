@@ -40,7 +40,7 @@ M340i.
 4. Open the app once from *All apps*. The cluster changes when the panel is free; the app's screen says what the
    cluster is doing.
 
-Needs cluster-render 0.4.2 or later (it uses 53 layers and 4 glyph atlases, 5 with the boost bar; used with 0.5.9). To remove it,
+Needs cluster-render 0.4.2 or later (it uses 53 layers and 4 glyph atlases, 5 with the boost bar; used with 0.5.9, run on a PC with 0.11.0). To remove it,
 uninstall it in the Store: the stock cluster comes back as soon as the app's layers go.
 
 ## Settings
@@ -54,6 +54,7 @@ uninstall it in the Store: the stock cluster comes back as soon as the app's lay
 | Speed | mph or km/h |
 | Temperatures | °F or °C |
 | Redline | 7000 for a B58; the tach's scale and the shift lights follow it |
+| Needle response | *Fast* (default): closest to the engine; or *Smooth*: softer, a little later |
 | Needle sweep at start | on / off (the *Needle sweep* button sweeps on demand) |
 | Shift lights | on / off |
 | Bottom strip (test) | *Covered* (default) or one of the test modes that leave parts of BMW's own bottom bar uncovered (below) |
@@ -61,7 +62,7 @@ uninstall it in the Store: the stock cluster comes back as soon as the app's lay
 | Demo data on the cluster | off (default); on shows made-up values, for testing parked |
 
 Fixed, no longer settings: Arc style only, boost as gauge pressure, a 59 l tank (the M340i's), pre-loaded drawing,
-smooth needle response, the needle updated 60 times a second, no torque readout, the stock gauges always hidden.
+the needle updated 60 times a second, no torque readout, the stock gauges always hidden.
 
 ## Turning it on and off
 
@@ -130,11 +131,12 @@ The signal decoding is the idrive7-apps kit's (`kit/runtime/car.js`).
   itself and its screen says why.
 - **60 frames a second, one write each:** each frame's needle, arc, numerals and lights go to cluster-render in one
   write, so they reach the cluster in the same flush (30 and 20 a second were tried on the car; 60 was smoothest).
-- **Following the revs:** the car sends a new rpm about 9 times a second. The needle starts gliding to each reading
-  the moment it arrives, over the time to the next one, so it moves continuously but about one reading behind the
-  engine. A jump of 800 rpm or more in one reading (a shift, a blip) is shown in 50 ms instead. Smoother paths
-  through the readings (speed-matched curves, a short playback delay) were simulated against the car's irregular
-  timing; none was better in every case without the needle swinging past the revs, so this one stays.
+- **Following the revs:** the car sends a new rpm about 9 times a second. Between them the needle follows where the
+  revs are heading (`needlepath.js`): the last reading carried on at the revs' own rate, tracked by a damped spring,
+  so its speed never jumps. Until 0.18.2 it glided to each reading and was always one behind. In a simulated drive the
+  needle runs about 95 ms behind the engine, from 165. The cost: when the revs suddenly change direction it can show up
+  to 350 rpm too much for a moment. It is not carried on across a shift (800 rpm or more in one reading), past the
+  redline, or at a steady speed, and goes back to the reading when no new one comes.
 - **Not waiting on the head unit:** the app runs at the priority robertn's Waze-on-cluster uses (PRIO_MEDIUM,
   background 150; the kit's default is PRIO_LOW, 200), and a full memory collection, which pauses the app, runs
   only when memory has grown (the kit used to force one every 1.5 s while the app's screen was open). The app's
@@ -153,6 +155,7 @@ The signal decoding is the idrive7-apps kit's (`kit/runtime/car.js`).
 | `apps/mx_classic_cluster/preload.js` | the pre-loaded drawing: the lit arc's pieces and covers, the lights, the glyph atlases and their shader |
 | `apps/mx_classic_cluster/cluster.js` | the layers on cluster-render, the needle's motion, the sweep |
 | `apps/mx_classic_cluster/main.js` | the app: car data, on/off, safety, its own screen |
+| `apps/mx_classic_cluster/needlepath.js` | where the needle is between the car's rpm readings |
 | `apps/mx_classic_cluster/rpmsource.js` | which engine-speed signal drives the needle |
 | `apps/mx_classic_cluster/gearmode.js` | D / S / manual for the gear readout |
 | `apps/mx_classic_cluster/boostgate.js` | the boost shown: no jump when the throttle shuts |

@@ -299,11 +299,11 @@ for (const st of ['tech']) {
     assert(!spec.settings.some((x) => x.key === 'illum'));
     assert(spec.config.dme.iat.length >= 1 && spec.signals['de.bmw.infrastructure.EnvironmentalInformation']._optional);
     // 0.15.0: Arc only, and these are no longer settings (main.js fixes them); the colour theme hidden; no credit row
-    for (const k of ['style', 'boostRef', 'tank', 'dx', 'dy', 'needles', 'needleResponse', 'needleRate', 'torqueShow', 'torqueUnit', 'backdrop']) assert(!spec.settings.some((x) => x.key === k), k + ' is gone');
+    for (const k of ['style', 'boostRef', 'tank', 'dx', 'dy', 'needles', 'needleRate', 'torqueShow', 'torqueUnit', 'backdrop']) assert(!spec.settings.some((x) => x.key === k), k + ' is gone');
     assert(spec.settings.find((x) => x.key === 'theme').hidden, 'the colour theme kept, not offered');
     assert.strictEqual(spec.credits, false);
     const shown = spec.settings.filter((x) => !x.hidden).map((x) => x.key);
-    assert.deepStrictEqual(shown, ['on', 'arcBg', 'boostStyle', 'notch', 'units', 'tempUnit', 'redline', 'sweep', 'shift', 'bottomStrip', 'retake', 'demo']);
+    assert.deepStrictEqual(shown, ['on', 'arcBg', 'boostStyle', 'notch', 'units', 'tempUnit', 'redline', 'needleResponse', 'sweep', 'shift', 'bottomStrip', 'retake', 'demo']);
     assert(spec.settings.every((x) => !/Arc style/.test(x.label)), 'no "Arc style" in a label');
 }
 
@@ -448,43 +448,46 @@ const PL = require('./preload');
     assert(d3.x[1] - d3.x[0] === Math.round(ag.adv.D) && d3.g[0] === ag.glyphs.indexOf('D'));
 }
 
-/* needle response: 'quick' aims a reading ahead while the revs move steadily, never past a shift */
+/* the needle's path (needlepath.js) against the straight glide to each reading it replaced */
 {
-    const { aimRpm } = require('./cluster');
-    // the engine: a pull in 3rd, a shift, a pull in 4th, a lift; readings 9 a second (111 ms), as on the car
-    const engine = (t) => t < 1.5 ? 2500 + 3000 * t : t < 1.7 ? 7000 - (t - 1.5) * 13000 : t < 3.5 ? 4400 + 1300 * (t - 1.7) : Math.max(1500, 6740 - 4000 * (t - 3.5));
-    const run = (quick) => {
-        const d = {};
-        let from = engine(0), to = from, t0 = 0, err = 0, n = 0, under = 0, over = 0;
-        for (let k = 0; k * 0.111 < 4.5; k++) {
-            const t = k * 0.111, aim = aimRpm(d, engine(t), quick);
-            for (let tt = t; tt < t + 0.111; tt += 0.01) {                 // the needle, gliding over the interval
-                const shown = from + (to - from) * Math.min(1, (tt - t0) / 0.111), e = shown - engine(tt);
-                err += Math.abs(e); n++; under = Math.min(under, e); over = Math.max(over, e);
-            }
-            from = from + (to - from) * Math.min(1, (t - t0) / 0.111); to = aim; t0 = t;
+    const { NeedlePath, MAX_AHEAD } = require('./needlepath');
+    const glide = () => { let g = null; const at = (t) => (g ? g.f + (g.to - g.f) * Math.min(1, (t - g.t) / g.ms) : 0);
+        return { at, read(r, t) { g = { f: g ? at(t) : r, to: r, t, ms: g && Math.abs(r - g.to) >= 800 ? 50 : 128 }; } }; };
+    const path = (w) => () => { const p = new NeedlePath(7000); p.setFast(w); return { at: (t) => p.step(t), read: (r, t) => p.reading(r, 111, t) }; };
+    // a pull, a shift, a pull, a lift; readings 111 ms apart give or take 25, each 40 ms old as it comes
+    const engine = (t) => t < 1.5 ? 2500 + 2900 * t : t < 1.65 ? 6850 - (t - 1.5) * 13000 : t < 3.5 ? 4900 + 1000 * (t - 1.65) : Math.max(1500, 6750 - 3000 * (t - 3.5));
+    const run = (make) => {
+        const m = make(); let next = 0, k = 0, err = 0, n = 0, top = 0, jerk = 0, a = null, b = null;
+        for (let t = 0; t < 5000; t += 16) {
+            if (t >= next) { m.read(engine(Math.max(0, t / 1000 - 0.04)), t); next = t + 111 + [25, -20, 10, -25, 15, 0][k++ % 6]; }
+            const p = m.at(t); err += Math.abs(p - engine(t / 1000)); n++; top = Math.max(top, p);
+            if (t > 600 && t < 1500 || t > 2300 && t < 3500) jerk += Math.pow(p - 2 * b + a, 2);      // evenness on a steady pull
+            a = b; b = p;
         }
-        return { mean: err / n, under, over };
+        return { err: err / n, top, jerk: Math.sqrt(jerk) };
     };
-    const smooth = run(false), quick = run(true);
-    assert(quick.mean < smooth.mean * 0.75, 'quick is closer to the engine: ' + quick.mean.toFixed(0) + ' vs ' + smooth.mean.toFixed(0) + ' rpm');
-    // the worst moments (the needle still above the engine after a shift: the lag itself) no worse than smooth's
-    assert(quick.over <= smooth.over + 350 && quick.under >= smooth.under - 350, 'quick never swings past by more: ' + JSON.stringify({ quick, smooth }));
-    // across the shift (a 2,600 rpm drop) quick aims at the rpm itself
-    const d = {};
-    [5800, 6100, 6400, 6700].forEach((r) => aimRpm(d, r, true));
-    assert.strictEqual(aimRpm(d, 6700 + 300, true), 7300, 'steady: one reading ahead');
-    assert.strictEqual(aimRpm(d, 4400, true), 4400, 'the shift: no prediction');
-    assert.strictEqual(aimRpm(d, 4450, true), 4450, 'the turn after it: none');
-    assert.strictEqual(aimRpm(d, 4500, true), 4550, 'steady again');
-    assert.strictEqual(aimRpm({}, 3000, false), 3000);
-    // a shift is shown at once; a pull glides over the time between readings
-    const { liveGlide, JUMP_MS } = require('./cluster');
-    const g = {}; liveGlide(g, 6800, 111, false, 8000);
-    assert(liveGlide(g, 7100, 111, false, 8000).ms > 100, 'pulling: a full glide');
-    assert.strictEqual(liveGlide(g, 4600, 111, false, 8000).ms, JUMP_MS, 'the upshift: at once');
-    assert.strictEqual(liveGlide(g, 6200, 111, false, 8000).ms, JUMP_MS, 'a downshift blip: at once');
-    assert(liveGlide(g, 6500, 111, true, 8000).ms > 100);
+    const old = run(glide), smooth = run(path(false)), fast = run(path(true));
+    assert(smooth.err < old.err * 0.8 && fast.err < smooth.err, 'closer to the engine: ' + [old.err, smooth.err, fast.err].map(Math.round));
+    assert(smooth.jerk <= old.jerk * 1.05, 'smooth is as even on a pull: ' + [old.jerk, smooth.jerk, fast.jerk].map((x) => x.toFixed(1)));
+    assert(smooth.top <= 7001 && fast.top <= 7001, 'not past the redline: ' + smooth.top + ' ' + fast.top);
+    for (const w of [false, true]) {
+        // the car sends nothing while the revs stay the same: the needle settles on the last reading
+        const p = new NeedlePath(7000); p.setFast(w); let t = 0, far = 0;
+        for (let k = 0; k < 10; k++, t += 111) { p.reading(2000 + 250 * k, 111, t); for (let u = 0; u < 111; u += 16) p.step(t + u); }
+        for (let u = 0; u < 1500; u += 16) far = Math.max(far, p.step(t + u) - 4250);
+        assert(far <= MAX_AHEAD && Math.abs(p.p - 4250) < 5, 'settles: ' + p.p + ', at most ' + Math.round(far) + ' ahead');
+        // a shift is down at once
+        p.reading(6800, 111, t += 1500); p.reading(6900, 111, t += 111); for (let u = 0; u < 400; u += 16) p.step(t + u);
+        p.reading(4700, 111, t += 400); let hit = 0; while (p.step(t + hit) > 4700 + 220 && hit < 500) hit++;
+        assert(hit < 75, 'a shift 90 % down in ' + hit + ' ms');
+        // idle: no hunting
+        const q = new NeedlePath(7000); q.setFast(w); let lo = 1e9, hi = 0;
+        for (let k = 0; k < 60; k++) { q.reading(780 + (k % 2 ? 8 : -8), 111, k * 111); for (let u = 0; u < 111; u += 16) { const v = q.step(k * 111 + u); if (k > 5) { lo = Math.min(lo, v); hi = Math.max(hi, v); } } }
+        assert(lo >= 770 && hi <= 790, 'idle ' + lo + '-' + hi);
+        // odd input
+        const o = new NeedlePath(7000); o.reading(NaN, 111, 0); o.reading(900, 0, 0); o.reading(900, undefined, 0); o.reading(950, 111, 0);
+        assert(isFinite(o.step(5)) && isFinite(o.step(1e7)) && isFinite(o.step(10)));
+    }
 }
 
 /* the torque readout off (the default): no text, no label, no GPU field */
@@ -784,13 +787,20 @@ function preloadDrive(done) {
             const d = cl.dials.tach, base = seq + 100;
             cl._reading(d, s, 5000, base, 111, t);
             const aim = d.needleAt;
-            assert(d.glideNow && d.glideNow.t0 === t && Math.abs(aim - lerpA(5000)) < 0.01, 'the push starts the glide');
+            assert(d.path && d.path.r === 5000 && Math.abs(aim - lerpA(5000)) < 0.01, 'the push goes to the path');
             Object.assign(cl.values, { live: true, rpm: 2000, rpmSeq: base - 1, rpmEvery: 111 });
             t += 33; cl.tick(33, t);
             assert.strictEqual(d.needleAt, aim, 'an older reading in the tick is ignored');
             Object.assign(cl.values, { rpm: 5200, rpmSeq: base + 1 });
             t += 33; cl.tick(33, t);
             assert(Math.abs(d.needleAt - lerpA(5200)) < 0.01, 'a newer one is taken');
+            // the car's data gone: from where the needle is, down to zero, without a jump
+            const last = () => sent.filter((m) => m.op === 'set' && m.ref === cl.refs.needle).pop().o.rotate;
+            for (let k = 0; k < 30; k++) { t += 16; cl.motion(t); }
+            Object.assign(cl.values, { live: false, rpm: 0, rpmSeq: undefined });
+            let prev = last(), big = 0;
+            for (let k = 0; k < 120; k++) { t += 16; if (k % 2) cl.tick(33, t); cl.motion(t); big = Math.max(big, Math.abs(last() - prev)); prev = last(); }
+            assert(!d.path && Math.abs(prev - F.A0) < 0.5 && big < 45, 'parked at zero: ' + prev + ', largest step ' + big);
         }
         // a refusal (an older cluster-render) turns the pre-loaded mode off and rebuilds
         cl.preloadFailed(fake, 'layer refused: too many layers');

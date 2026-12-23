@@ -58,7 +58,7 @@ mgu.run({
             style: 'arc',
             torqueUnit: 'lbft',
             torqueShow: false,                       // 0.15.1: the torque readout is gone (its code stays, off)
-            needleResponse: 'smooth',
+            needleResponse: settings.get('needleResponse') === 'smooth' ? 'smooth' : 'fast',       // 0.19.0 (needlepath.js)
             bottomStrip: ['letter', 'open', 'gear', 'nogear'].indexOf(settings.get('bottomStrip')) >= 0 ? settings.get('bottomStrip') : 'covered',
             notch: settings.get('notch') !== false,
             arcBg: ['grid', 'duskTop'].indexOf(settings.get('arcBg')) >= 0 ? settings.get('arcBg') : 'dusk',

@@ -32,6 +32,7 @@ const F = require('./faces');
 const FX = require('./fx');
 const A = require('./arc');
 const PL = require('./preload');
+const { NeedlePath } = require('./needlepath');
 let rgba;
 try { ({ rgba } = require('./kit/canvas')); } catch (e) { ({ rgba } = require('../../kit/runtime/canvas')); }
 const { ClusterRender } = require('./cluster_render_client');
@@ -739,7 +740,8 @@ class ClassicCluster {
                 if (!this.sweep && v.rpmSeq != null) {
                     this._reading(d, s, v.rpm || 0, v.rpmSeq, v.rpmEvery, now);
                 } else if (!this.sweep && Math.abs(a - d.needleAt) >= ROTATE_MIN_DEG && now - (d.needleAnimAt || 0) >= ANIM_MS) {
-                    const from = glideAt(d, now), ms = Math.round(ANIM_MS * GLIDE_STRETCH);
+                    const from = needleNow(d, now), ms = Math.round(ANIM_MS * GLIDE_STRETCH);
+                    d.path = null;
                     d.needleAt = a; d.needleAnimAt = now; d.glideNow = { from, to: a, t0: now, ms };
                 }
             }
@@ -840,7 +842,8 @@ class ClassicCluster {
         if (!this.sweep && v.rpmSeq != null) {
             this._reading(d, s, v.rpm || 0, v.rpmSeq, v.rpmEvery, now);
         } else if (!this.sweep && Math.abs(a - d.needleAt) >= ROTATE_MIN_DEG && now - (d.needleAnimAt || 0) >= ANIM_MS) {
-            d.glideNow = { from: glideAt(d, now), to: a, t0: now, ms: Math.round(ANIM_MS * GLIDE_STRETCH) };
+            d.glideNow = { from: needleNow(d, now), to: a, t0: now, ms: Math.round(ANIM_MS * GLIDE_STRETCH) };
+            d.path = null;
             d.needleAt = a; d.needleAnimAt = now;
         }
         // shift lights: lv 0..n lit, n+1 all red (the flash on), n+2 none (the flash off)
@@ -855,11 +858,11 @@ class ClassicCluster {
 
     /**
      * The motion loop (MOTION_FPS): the needle - and, pre-loaded, the lit arc's covers and the
-     * numerals - set to where they are now: along the last glide, or the sweep's curve. Only plain
-     * sets, never renderer animations: cluster-render 0.5.2+ rebuilds every animation in the scene
-     * (RAMSES 19, iDrive 7) each time one is replaced, which once per rpm from the car is far too
-     * much. cluster-render applies sets once a tick (30 a second); this sends twice as often, so each
-     * of its ticks has a fresh place, and only what moved.
+     * numerals - set to where they are now: along the live path (needlepath.js), a glide, or the sweep's
+     * curve; only what moved. Plain sets, never renderer animations: those are played on the cluster's own
+     * clock against a start stamped by the head unit's, and where the two differ they start early, late or
+     * not at all (cluster-render PROTOCOL.md, "Real-time"). cluster-render flushes each write as it comes
+     * (61 a second measured on a PC with 0.11.0), so every one of these reaches the cluster.
      */
     /**
      * A new rpm from the car, as it comes (main.js), so the needle sets off at once rather than at
@@ -873,12 +876,20 @@ class ClassicCluster {
         try { this._reading(d, this.getSettings(), rpm, seq, every, Date.now()); } catch (e) { if (this.opts.onError) this.opts.onError(e); }
     }
 
-    /** The needle's next glide for reading seq (rotating and pre-loaded modes). */
+    /** Reading seq to the needle's path (needlepath.js; rotating and pre-loaded modes). */
     _reading(d, s, rpm, seq, every, now) {
         if (seq === d.rpmSeq || d.rpmSeq > seq) return;
         d.rpmSeq = seq;
-        const { to, ms } = liveGlide(d, rpm, every, s.needleResponse === 'quick', d.spec.max || 8000);
-        if (Math.abs(to - d.needleAt) >= ROTATE_MIN_DEG) { d.glideNow = { from: glideAt(d, now), to, t0: now, ms }; d.needleAt = to; }
+        const max = d.spec.max || 8000;
+        if (!d.path) {                                   // from where the needle is now
+            const p = new NeedlePath(s.redline), a0 = needleNow(d, now);
+            p.p = (a0 - F.A0) / (F.A1 - F.A0) * max; p.t = now;
+            d.path = p; d.glideNow = null;
+        }
+        d.path.setFast(s.needleResponse === 'fast');
+        d.path.top = s.redline;
+        d.path.reading(rpm, every, now);
+        d.needleAt = lerp(F.A0, F.A1, clamp01(rpm / max));
     }
 
     motion(now) {
@@ -889,8 +900,8 @@ class ClassicCluster {
         if (this.sweep) {
             const sp = this.sweepP(now);
             ang = lerp(F.A0, F.A1, sp === null ? 0 : sp);
-            d.glideNow = null; d.needleAt = ang;
-        } else ang = glideAt(d, now);
+            d.glideNow = null; d.path = null; d.needleAt = ang;
+        } else ang = needleNow(d, now);
         if (d.sentAng === undefined || Math.abs(ang - d.sentAng) >= MOTION_MIN_DEG) {
             d.sentAng = ang; this.cr.set(d.needle, { rotate: round2(ang) }); this.sends++;
         }
@@ -1015,16 +1026,6 @@ const later = (fn) => setTimeout(fn, 0);
 function crop(cv, q) { return cropMany(cv, [q]); }
 /** w x h opaque black pixels (RGBA). */
 function blackPx(w, h) { const b = Buffer.alloc(w * h * 4, 0); for (let i = 3; i < b.length; i += 4) b[i] = 255; return b; }
-/**
- * The rpm a needle glide heads for, on each new rpm from the car. 'smooth': the rpm itself (the
- * needle shows each one a reading late: glides take the time between readings). 'quick': one
- * reading ahead (rpm + the last change) while the revs move steadily - the same way, by less than
- * QUICK_MAX a reading, changing by less than half that - so the needle is about where the engine
- * is now; across a shift, a blip's turn or a sudden change it aims at the rpm itself, so it never
- * swings past the other way. d keeps the last reading.
- */
-/** A live glide's length: the time between rpms (50-400 ms), stretched (GLIDE_STRETCH). */
-const glideMs = (every) => Math.round(Math.max(50, Math.min(400, every || ANIM_MS)) * GLIDE_STRETCH);
 /** Where a needle is now on its last glide (degrees): the next glide starts there, not at the last target. */
 function glideAt(d, now) {
     const g = d.glideNow;
@@ -1032,28 +1033,10 @@ function glideAt(d, now) {
     const f = Math.max(0, Math.min(1, (now - g.t0) / g.ms));
     return g.from + (g.to - g.from) * f;
 }
-/*
- * A shift (or a blip, or the clutch let in) moves the revs more in one reading than the engine
- * pulling ever does (at 9 readings a second, a pull in 1st is ~300-550 rpm a reading; an upshift at
- * the redline drops 1500-2700). Such a jump is shown at once, in JUMP_MS, not glided over the time
- * to the next reading, which put the needle ~0.1 s further behind the shift than behind the revs.
- */
-const JUMP_RPM = 800, JUMP_MS = 50;
-/** The next live glide on a new rpm from the car: { to (degrees), ms }. */
-function liveGlide(d, rpm, every, quick, max) {
-    const jump = d.lastRpm != null && Math.abs(rpm - d.lastRpm) >= JUMP_RPM;
-    const to = lerp(F.A0, F.A1, clamp01(aimRpm(d, rpm, quick) / max));
-    return { to, ms: jump ? JUMP_MS : glideMs(every) };
+/** Where the needle is now (degrees): on the live path, else on its last glide (demo, parked at zero). */
+function needleNow(d, now) {
+    return d.path ? lerp(F.A0, F.A1, clamp01(d.path.step(now) / (d.spec.max || 8000))) : glideAt(d, now);
 }
-const QUICK_MAX = 700;
-function aimRpm(d, rpm, quick) {
-    const delta = d.lastRpm == null ? 0 : rpm - d.lastRpm;
-    const steady = d.lastDelta != null && delta !== 0 && Math.sign(delta) === Math.sign(d.lastDelta) &&
-        Math.abs(delta) <= QUICK_MAX && Math.abs(delta - d.lastDelta) <= QUICK_MAX / 2;
-    d.lastDelta = delta; d.lastRpm = rpm;
-    return quick && steady ? Math.max(0, rpm + delta) : rpm;
-}
-
 function cropMany(cv, rects) {
     const out = Buffer.alloc(rects.reduce((t, q) => t + q.w * q.h * 4, 0));
     let off = 0;
@@ -1082,4 +1065,4 @@ const clamp01 = (x) => (!(x > 0) ? 0 : x > 1 ? 1 : x);     // NaN and -Infinity:
 const lerp = (a, b, t) => a + (b - a) * t;
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
-module.exports = { aimRpm, liveGlide, JUMP_MS, ClassicCluster, arcTexts, layout, tachMax, warmLimit, shiftLevel, TARGET, W, H, MAX_LAYERS };
+module.exports = { ClassicCluster, arcTexts, layout, tachMax, warmLimit, shiftLevel, TARGET, W, H, MAX_LAYERS };
