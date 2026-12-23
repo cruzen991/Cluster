@@ -20,6 +20,8 @@ const F = require('./faces');
 const { ClassicCluster, tachMax } = require('./cluster');
 const { Guard } = require('./guard');
 const { RpmSource } = require('./rpmsource');
+const { Direct } = require('./direct');
+const { DmeRpm } = require('./dmerpm');
 const TEMP_EVERY_MS = 10000;   // oil and coolant temperatures: once every 10 s
 
 const W = 1600, H = 520;
@@ -32,6 +34,8 @@ const MDRIVE = 'de.bmw.infotainment.misc.MDrive';
 const BASIC = 'de.bmw.infrastructure.analytics.BasicDataSet';
 const ENV = 'de.bmw.infrastructure.EnvironmentalInformation';
 const IAT_MS = 2000;               // intake air temperature: one read from the engine unit every 2 s (arc style only)
+const RUNNING_RPM = 400;           // the engine runs above this
+const ENGINE_GRACE_MS = 60000;     // the engine unit is asked for the intake temperature until this long after it ran
 const IAT_STALE_MS = 15000;        // and shown as -- when the last good one is older than this
 const { modeOf, boostPsiOf } = require('./modes');
 const { GearMode } = require('./gearmode');
@@ -139,9 +143,10 @@ mgu.run({
         car.setRedline(S().redline);
         let lastTick = 0;
         // how often the car sends a new rpm: the needle glides from one to the next over that time
-        let rpmLast = null;
+        let rpmLast = null, engineAt = 0;
         car.onSample((d, t) => {
             lastTick = Date.now();
+            if (!d.demo && d.rpm > RUNNING_RPM) engineAt = lastTick;
             if (!d.demo && typeof d.rpm === 'number' && d.rpm !== rpmLast) { rpmLast = d.rpm; rpmSrc.feed('cds', d.rpm, lastTick); }
         }, () => { lastTick = 0; });
 
@@ -189,22 +194,39 @@ mgu.run({
          * Read from the engine unit (DME, 0x12) over the head unit's diagnostic link, READ-ONLY
          * (kit/readonly-diag.js: it refuses anything but 0x22 / OBD 01 reads), the candidates M Vitals
          * uses (app.json config.dme.iat). The link is made the first time it is needed. */
-        let iatC = null, iatAt = 0, iatBusy = false, diag = null;
+        let iatC = null, iatAt = 0, iatBusy = false, diag = null, dme = null;
+        // the engine running now, by the car's own signal (never by what the link itself reads)
+        const running = () => rpmLast > RUNNING_RPM && lastTick > 0 && Date.now() - lastTick < 2 * STALE_MS && !car.data().demo;
+        const openDiag = () => {
+            if (diag) return;
+            const { ReadOnlyDiag } = require('./kit/readonly-diag');
+            const { DidReader } = require('./kit/dids');
+            const link = new ReadOnlyDiag(ctx.signals, log);
+            link.quiet = true;
+            link.init().catch((e) => log.warn('diagnostic link: ' + e));
+            diag = new DidReader(link, { ecu: 0x12 });
+            // the direct link (setting directLink): behind the same read-only check, the usual link when it is not in use
+            const direct = new Direct({ log, allowed: () => link.available && running(),
+                ask: (unit, b) => link.physical(unit, b[0], b.slice(1), 1500, (u) => u[0] === b[0] + 0x40 && u[1] === b[1] && u[2] === b[2]) });
+            link.via = (unit, b, ms) => (unit === 0x12 ? direct.request(unit, b, ms) : undefined);
+            dme = new DmeRpm({ log, reader: diag, direct, running, onRpm: (r) => rpmSrc.feed('dme', r, Date.now()) });
+        };
+        const directSync = () => {
+            const on = settings.get('directLink') === true && cluster.enabled;
+            if (on) openDiag();
+            if (dme) dme.set(on);
+        };
+        process.on('exit', () => { if (dme) dme.set(false); });
+        setInterval(directSync, 1000);
         setInterval(async () => {
             const s = S();
-            if (iatBusy || s.style !== 'arc' || !cluster.enabled) return;
+            // nothing is asked of a parked car: requests can keep it from going to sleep
+            if (iatBusy || s.style !== 'arc' || !cluster.enabled || Date.now() - engineAt > ENGINE_GRACE_MS) return;
             iatBusy = true;
             try {
-                if (!diag) {
-                    const { ReadOnlyDiag } = require('./kit/readonly-diag');
-                    const { DidReader } = require('./kit/dids');
-                    const link = new ReadOnlyDiag(ctx.signals, log);
-                    link.quiet = true;
-                    link.init().catch((e) => log.warn('diagnostic link: ' + e));
-                    diag = new DidReader(link, { ecu: 0x12 });
-                }
-                const dme = (ctx.spec.config && ctx.spec.config.dme) || {};
-                const v = await diag.value('iat', dme.iat);
+                openDiag();
+                const cfg = (ctx.spec.config && ctx.spec.config.dme) || {};
+                const v = await diag.value('iat', cfg.iat);
                 if (v !== null && v > -40 && v < 150) { iatC = v; iatAt = Date.now(); }
             } catch (e) { log.warn('intake temperature: ' + (e && e.message || e)); }
             iatBusy = false;
@@ -266,6 +288,7 @@ mgu.run({
                 }).join(' | ');
                 const sweepNote = sweepMsg && Date.now() - sweepMsg.at < 4000 ? '  Sweep: ' + sweepMsg.text : (st.sweeping ? '  Sweeping' : '');
                 const lines = ['Layers: ' + st.layers + ' of ' + (st.mode === 'preload' ? 64 : 8) + '   Drawing: ' + (st.mode === 'preload' ? 'pre-loaded' : st.mode) + '   rpm from the car: ' + (v.live ? rpmSrc.describe(Date.now()) : '-') + sweepNote]
+                    .concat(dme && dme.on ? wrap('Direct engine link: ' + dme.state(), 74) : [])
                     .concat(st.preloadOff ? wrap('Pre-loaded off (' + st.preloadOff + ')' + (/memory/.test(st.preloadOff) ? ': other apps on the cluster renderer (maps, say) use its memory; turn one off and restart this' : /too many layers/.test(st.preloadOff) ? ': update cluster-render to 0.4.2 or later' : ''), 74) : [])
                     .concat(st.frames ? ['Needle frames late (over 25 ms) ' + (st.frames.partial ? 'so far' : 'in the last minute') + ': ' + st.frames.late + ', longest ' + st.frames.max + ' ms'] : [])
                     .concat(wrap(groups, 74))

@@ -2,7 +2,7 @@
   "id": "mx_classic_cluster",
   "title": "ARC Cluster",
   "description": "Custom gauges on the instrument cluster: the Arc style (one tach, big readouts) and the Tech style (two dials)",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "priority": "PRIO_MEDIUM",
   "backgroundPriority": 150,
   "vendor": "custom",
@@ -191,6 +191,12 @@
           "Smooth (softer, a little later)"
         ]
       ]
+    },
+    {
+      "key": "directLink",
+      "label": "Direct engine link (beta): faster rpm for the needle",
+      "type": "bool",
+      "default": false
     },
     {
       "key": "sweep",

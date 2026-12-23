@@ -55,6 +55,7 @@ uninstall it in the Store: the stock cluster comes back as soon as the app's lay
 | Temperatures | °F or °C |
 | Redline | 7000 for a B58; the tach's scale and the shift lights follow it |
 | Needle response | *Fast* (default): closest to the engine; or *Smooth*: softer, a little later |
+| Direct engine link (beta) | off (default); on reads the engine speed from the engine unit over the car's own network, for more readings a second (below). Off while a flash or logging tool (MHD, BimmerCode) is connected |
 | Needle sweep at start | on / off (the *Needle sweep* button sweeps on demand) |
 | Shift lights | on / off |
 | Bottom strip (test) | *Covered* (default) or one of the test modes that leave parts of BMW's own bottom bar uncovered (below) |
@@ -116,7 +117,7 @@ picture flickering. Built in:
 | Fuel, range, odometer | `KombiIF.statusRangeTankStatus` |
 | Drive mode | `FES.statusFESVehicleDynamicSwitchHMI` |
 | Outside temperature | `EnvironmentalInformation.ExteriorTemperature` |
-| Intake air temperature | read from the engine unit (DME) every 2 s, **read-only** (the kit refuses anything but ReadDataByIdentifier / OBD reads) |
+| Intake air temperature | read from the engine unit (DME) every 2 s while the engine runs and for a minute after, **read-only** (the kit refuses anything but ReadDataByIdentifier / OBD reads) |
 
 The signal decoding is the idrive7-apps kit's (`kit/runtime/car.js`).
 
@@ -137,6 +138,14 @@ The signal decoding is the idrive7-apps kit's (`kit/runtime/car.js`).
   needle runs about 95 ms behind the engine, from 165. The cost: when the revs suddenly change direction it can show up
   to 350 rpm too much for a moment. It is not carried on across a shift (800 rpm or more in one reading), past the
   redline, or at a steady speed, and goes back to the reading when no new one comes.
+- **Direct engine link (beta, off by default, not tried on a car yet):** from idrive7-apps' Live Data. Engine speed
+  reads (`22 F40C`, else OBD `01 0C`) go over the car's network (HSFZ, as an OBD cable) up to 25 times a second. It is
+  used only where the gateway answers, the engine unit gives the same VIN both ways and the reads are quicker; the
+  needle takes its readings only once they agree with the car's own signal, and goes back to that signal by itself.
+  Every request passes the kit's read-only check. It runs only while the engine does. The app's screen says
+  *connected* or why not. Simulated: about 45 ms behind the engine at 25 readings a second, from 100 at 9. Test:
+  `node apps/mx_classic_cluster/test_direct.js`.
+- **A parked car is left alone:** nothing is asked of the engine unit later than a minute after the engine ran.
 - **Not waiting on the head unit:** the app runs at the priority robertn's Waze-on-cluster uses (PRIO_MEDIUM,
   background 150; the kit's default is PRIO_LOW, 200), and a full memory collection, which pauses the app, runs
   only when memory has grown (the kit used to force one every 1.5 s while the app's screen was open). The app's
@@ -157,6 +166,7 @@ The signal decoding is the idrive7-apps kit's (`kit/runtime/car.js`).
 | `apps/mx_classic_cluster/main.js` | the app: car data, on/off, safety, its own screen |
 | `apps/mx_classic_cluster/needlepath.js` | where the needle is between the car's rpm readings |
 | `apps/mx_classic_cluster/rpmsource.js` | which engine-speed signal drives the needle |
+| `apps/mx_classic_cluster/direct.js`, `dmerpm.js` | the direct engine link (from Live Data, MIT) and the engine speed read over it |
 | `apps/mx_classic_cluster/gearmode.js` | D / S / manual for the gear readout |
 | `apps/mx_classic_cluster/boostgate.js` | the boost shown: no jump when the throttle shuts |
 | `apps/mx_classic_cluster/faces.js`, `fx.js` | drawing helpers and the moving parts (also the older styles' code, unused) |

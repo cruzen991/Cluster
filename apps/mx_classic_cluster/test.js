@@ -303,7 +303,7 @@ for (const st of ['tech']) {
     assert(spec.settings.find((x) => x.key === 'theme').hidden, 'the colour theme kept, not offered');
     assert.strictEqual(spec.credits, false);
     const shown = spec.settings.filter((x) => !x.hidden).map((x) => x.key);
-    assert.deepStrictEqual(shown, ['on', 'arcBg', 'boostStyle', 'notch', 'units', 'tempUnit', 'redline', 'needleResponse', 'sweep', 'shift', 'bottomStrip', 'retake', 'demo']);
+    assert.deepStrictEqual(shown, ['on', 'arcBg', 'boostStyle', 'notch', 'units', 'tempUnit', 'redline', 'needleResponse', 'directLink', 'sweep', 'shift', 'bottomStrip', 'retake', 'demo']);
     assert(spec.settings.every((x) => !/Arc style/.test(x.label)), 'no "Arc style" in a label');
 }
 

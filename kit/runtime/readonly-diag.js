@@ -28,6 +28,8 @@
  *                                                // it didn't answer, undefined when cancelled before sending
  *   link.readMany(0x12, [0x4402, 0x586F])        // several identifiers in one request: 62 44 02 <data> 58 6F <data>
  *   new DidReader(link, { ecu: 0x12 })           // kit/dids.js works on top of it (physical())
+ *   link.via = (target, bytes, ms) => ...        // another way to the same units, asked first with what passed check():
+ *                                                // the reply, null (none), or undefined: not this one, the usual link
  *   link.cancel()                                // drop what is still queued (page left)
  */
 const { Diag, hex, NRC, ALL } = require('./diag');
@@ -71,6 +73,7 @@ class ReadOnlyDiag {
         this.stats = { sent: 0, replies: 0, missed: 0, silent: 0, blocked: 0, ms: 0, timed: 0 };
         this.chain = Promise.resolve();
         this.next = 0;                // the earliest time the next request may go
+        this.via = null;              // another way to the units (see the top)
         this.gen = 0;                 // cancel() counts it up: older queued requests are dropped
     }
 
@@ -96,7 +99,12 @@ class ReadOnlyDiag {
         return this.queue(async () => {
             this.stats.sent++;
             const t0 = Date.now();
-            const uds = await LINKS.get(this).physical(target, sid, d, timeoutMs || 1500, accept);
+            let uds;
+            if (this.via) {
+                uds = await this.via(target, [sid].concat(d), timeoutMs || 1500);
+                if (uds && accept && !accept(uds)) uds = undefined;
+            }
+            if (uds === undefined) uds = await LINKS.get(this).physical(target, sid, d, timeoutMs || 1500, accept);
             if (uds) { this.stats.ms += Date.now() - t0; this.stats.timed++; }
             if (!uds) {
                 this.stats.missed++;
