@@ -43,6 +43,10 @@ M340i.
 Needs cluster-render 0.4.2 or later (it uses 53 layers and 4 glyph atlases, 5 with the boost bar; used with 0.5.9, run on a PC with 0.11.0). To remove it,
 uninstall it in the Store: the stock cluster comes back as soon as the app's layers go.
 
+**Other cars:** made for a G20 M340i with iDrive 7. A signal a car's software lacks is left out when the Store builds
+the app there, and its readout shows dashes; the app's log names it at each start. Engine speed and road speed are
+needed. If it does not run, please open an issue with what the Store or the app's screen says, and the iDrive version.
+
 ## Settings
 
 | Setting | |
