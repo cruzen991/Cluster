@@ -149,6 +149,11 @@ The signal decoding is the idrive7-apps kit's (`kit/runtime/car.js`).
   Every request passes the kit's read-only check. It runs only while the engine does. The app's screen says
   *connected* or why not. Simulated: about 45 ms behind the engine at 25 readings a second, from 100 at 9. Test:
   `node apps/mx_classic_cluster/test_direct.js`.
+- **Speed and gear at once:** pre-loaded, a new speed or gear is sent on the tick it comes (about 31 ms after the car's
+  signal on a PC, from 158; the other readouts 4 times a second), the boost bar on every tick. The shift lights go by
+  the needle while the revs climb, not by the last reading.
+- **The app's own screen does not hold up the needle:** its picture is compressed on another thread, written to RAM
+  rather than flash, and drawn once a second while driving.
 - **A parked car is left alone:** nothing is asked of the engine unit later than a minute after the engine ran.
 - **Not waiting on the head unit:** the app runs at the priority robertn's Waze-on-cluster uses (PRIO_MEDIUM,
   background 150; the kit's default is PRIO_LOW, 200), and a full memory collection, which pauses the app, runs

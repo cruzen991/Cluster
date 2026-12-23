@@ -448,6 +448,15 @@ const PL = require('./preload');
     assert(d3.x[1] - d3.x[0] === Math.round(ag.adv.D) && d3.g[0] === ag.glyphs.indexOf('D'));
 }
 
+/* a picture compressed off the thread is the same picture, whatever is drawn on the canvas meanwhile */
+{
+    const { Canvas } = require('../../kit/runtime/canvas');
+    const cv = new Canvas(120, 40).clear('#102030'); cv.text('ARC', 60, 30, 24, '#fff', { align: 'center', literal: true });
+    const want = cv.png(), got = cv.pngAsync();
+    cv.clear('#ffffff');
+    got.then((png) => assert(png.equals(want), 'pngAsync() the same as png()')).catch((e) => { console.error(e); process.exit(1); });
+}
+
 /* the needle's path (needlepath.js) against the straight glide to each reading it replaced */
 {
     const { NeedlePath, MAX_AHEAD } = require('./needlepath');
@@ -794,6 +803,27 @@ function preloadDrive(done) {
             Object.assign(cl.values, { rpm: 5200, rpmSeq: base + 1 });
             t += 33; cl.tick(33, t);
             assert(Math.abs(d.needleAt - lerpA(5200)) < 0.01, 'a newer one is taken');
+            // the readouts: a new gear or speed is sent on the tick it comes, not at the panels' next turn
+            {
+                Object.assign(cl.values, { speedText: '41', gearText: 'D3' }); t += 300; cl.tick(33, t);
+                const n1 = sent.length;
+                Object.assign(cl.values, { gearText: 'D4', speedText: '42' }); t += 33; cl.tick(33, t);
+                const sentTo = (ref) => sent.slice(n1).some((m) => m.op === 'uniform' && m.ref === ref);
+                assert(sentTo(cl.refs.centre_gear) && sentTo(cl.refs.centre_speed), 'the gear and the speed at once');
+                const n2 = sent.length; t += 33; cl.tick(33, t);
+                assert(!sent.slice(n2).some((m) => m.op === 'uniform'), 'unchanged: nothing sent');
+            }
+            // the shift lights go by the needle while the revs climb, by the reading when it is higher or they fall
+            {
+                const lit = () => d.lights.filter((l) => l.on).length, P = d.path;
+                const at = (p, r, u) => { P.step = () => p; P.p = p; P.r = r; P.u = u; t += 16; cl.motion(t); return lit(); };
+                assert.strictEqual(at(4000, 4000, 100), 0);
+                const byNeedle = at(6100, 5700, 2500), byReading = at(5700, 5700, 0);
+                assert(byNeedle === 6 && byReading === 4, 'climbing by the needle: ' + byNeedle + ', else the reading: ' + byReading);
+                assert.strictEqual(at(5000, 6500, 2500), 8, 'the reading where it is higher');
+                assert.strictEqual(at(6500, 4700, -9000), 0, 'an upshift: out at once');
+                delete P.step; P.reading(5200, 111, t); P.reading(5200, 111, t);
+            }
             // the car's data gone: from where the needle is, down to zero, without a jump
             const last = () => sent.filter((m) => m.op === 'set' && m.ref === cl.refs.needle).pop().o.rotate;
             for (let k = 0; k < 30; k++) { t += 16; cl.motion(t); }

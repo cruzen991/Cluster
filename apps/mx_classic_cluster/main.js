@@ -36,6 +36,7 @@ const ENV = 'de.bmw.infrastructure.EnvironmentalInformation';
 const IAT_MS = 2000;               // intake air temperature: one read from the engine unit every 2 s (arc style only)
 const RUNNING_RPM = 400;           // the engine runs above this
 const ENGINE_GRACE_MS = 60000;     // the engine unit is asked for the intake temperature until this long after it ran
+const IAT_MISSES = 5, IAT_REST_MS = 60000;
 const IAT_STALE_MS = 15000;        // and shown as -- when the last good one is older than this
 const { modeOf, boostPsiOf } = require('./modes');
 const { GearMode } = require('./gearmode');
@@ -95,7 +96,7 @@ mgu.run({
         const rpmSrc = new RpmSource((rpm, every) => { rpmNow = rpm; rpmEvery = every; rpmSeq++; pushReading(rpm, rpmSeq, every); });
         const seenVals = {};
         const seen = (what, raw) => {
-            const k = what + ':' + JSON.stringify(raw);
+            const k = what + ':' + raw;
             if (seenVals[k] || Object.keys(seenVals).length > 40) return;
             seenVals[k] = true; log.info(what + ' ' + JSON.stringify(raw));
         };
@@ -194,14 +195,14 @@ mgu.run({
          * Read from the engine unit (DME, 0x12) over the head unit's diagnostic link, READ-ONLY
          * (kit/readonly-diag.js: it refuses anything but 0x22 / OBD 01 reads), the candidates M Vitals
          * uses (app.json config.dme.iat). The link is made the first time it is needed. */
-        let iatC = null, iatAt = 0, iatBusy = false, diag = null, dme = null;
+        let iatC = null, iatAt = 0, iatBusy = false, iatMiss = 0, iatNext = 0, diag = null, dme = null;
         // the engine running now, by the car's own signal (never by what the link itself reads)
         const running = () => rpmLast > RUNNING_RPM && lastTick > 0 && Date.now() - lastTick < 2 * STALE_MS && !car.data().demo;
         const openDiag = () => {
             if (diag) return;
             const { ReadOnlyDiag } = require('./kit/readonly-diag');
             const { DidReader } = require('./kit/dids');
-            const link = new ReadOnlyDiag(ctx.signals, log);
+            const link = new ReadOnlyDiag(ctx.signals, log, { silentAfter: Infinity });      // paced below instead of skipped for good
             link.quiet = true;
             link.init().catch((e) => log.warn('diagnostic link: ' + e));
             diag = new DidReader(link, { ecu: 0x12 });
@@ -221,13 +222,14 @@ mgu.run({
         setInterval(async () => {
             const s = S();
             // nothing is asked of a parked car: requests can keep it from going to sleep
-            if (iatBusy || s.style !== 'arc' || !cluster.enabled || Date.now() - engineAt > ENGINE_GRACE_MS) return;
+            if (iatBusy || s.style !== 'arc' || !cluster.enabled || Date.now() - engineAt > ENGINE_GRACE_MS || Date.now() < iatNext) return;
             iatBusy = true;
             try {
                 openDiag();
                 const cfg = (ctx.spec.config && ctx.spec.config.dme) || {};
                 const v = await diag.value('iat', cfg.iat);
-                if (v !== null && v > -40 && v < 150) { iatC = v; iatAt = Date.now(); }
+                if (v !== null && v > -40 && v < 150) { iatC = v; iatAt = Date.now(); iatMiss = 0; }
+                else if (++iatMiss >= IAT_MISSES) iatNext = Date.now() + IAT_REST_MS;      // no answer: once a minute until there is one
             } catch (e) { log.warn('intake temperature: ' + (e && e.message || e)); }
             iatBusy = false;
         }, IAT_MS);
@@ -264,8 +266,13 @@ mgu.run({
          * Twice a second, and a frame that has not changed is not sent again (the kit compares
          * pixels), so with steady values the app does almost nothing here. 0.8.0 drew two small
          * moving dials here four times a second: every frame changed and was re-encoded. */
+        let drawnAt = 0;
         ctx.loop('MAIN', 2, () => {
             const t = ctx.theme(), s = S(), v = read(), st = cluster.status();
+            // live, every frame differs and is drawn and encoded whole: once a second then, to leave the time to the needle
+            const changing = (toggling && Date.now() - toggling.at < 2 * TOGGLE_MS) || (sweepMsg && Date.now() - sweepMsg.at < 1000);
+            if (v.live && !changing && Date.now() - drawnAt < 950) return null;
+            drawnAt = Date.now();
             const cv = new Canvas(W, H).clear(t.bg);
             const mid = W / 2, col = st.target === 'shown' ? '#2fd27a' : st.target === 'idle' && !s.on ? t.dim : '#ffb020';
             cv.text('ARC Cluster', mid, 110, 44, t.text, { font: 'bold', align: 'center', literal: true });

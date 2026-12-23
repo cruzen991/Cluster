@@ -653,8 +653,7 @@ class ClassicCluster {
         else Object.keys(n).forEach((k) => n[k].step(dt));
 
         // shift lights; at the redline the app flashes them (11 on, 12 off) FLASH_HZ times a second
-        let lv = shiftLevel(rpm, s.redline);
-        if (lv === 11 && Math.floor(now / 1000 * FX.FLASH_HZ * 2) % 2) lv = 12;
+        const lv = flashed(shiftLevel(rpm, s.redline), now);
         const sub0 = F.SUB.a0;
         if (this.arc) { this._arcTick(s, v, lerp(F.A0, F.A1, n.rpm.v), n.rpm.v * rpmMax, lv, now); return; }
         this.dialState('speedo', { a: lerp(F.A0, F.A1, n.speed.v), b: F.subAngleOf(n.fuel.v), c: sub0, lv: 0 }, now);
@@ -764,7 +763,14 @@ class ClassicCluster {
                 }
             }
         }
-        if (!this.panels || now - this.panelAt < PANEL_MS) return;
+        if (!this.panels) return;
+        // pre-loaded, a new speed or gear costs a few numbers, not a picture: shown on the tick it comes, and so is
+        // the boost bar; the rest (and everything where the figures are pictures) every PANEL_MS
+        const gpu = this.panels.centre.p.gpu, bar = this.panels.right.p.gpu && this.panels.right.p.gpu.boostBar;
+        const quick = gpu ? v.speedText + '|' + v.gearText : '';
+        if (bar && !this.sweep) { bar.u = A.boostBarU(v.boostPsi, this.peakShown); this._readout(bar); }
+        if (now - this.panelAt < PANEL_MS && !(gpu && quick !== this.quickShown)) return;
+        this.quickShown = quick;
         this.panelAt = now;
         // the temperatures are taken every SLOW_MS only: a value flickering between two degrees would
         // otherwise redraw and upload its big figures several times a second for nothing
@@ -846,7 +852,11 @@ class ClassicCluster {
             d.path = null;
             d.needleAt = a; d.needleAnimAt = now;
         }
-        // shift lights: lv 0..n lit, n+1 all red (the flash on), n+2 none (the flash off)
+        if (this.sweep || !d.path) this._lights(d, lv);         // else with the needle, each frame (motion())
+    }
+
+    /** The shift lights: lv 0..n lit, n+1 all red (the flash on), n+2 none (the flash off). Only what changes is sent. */
+    _lights(d, lv) {
         if (lv !== d.lv && d.lights.length) {
             d.lv = lv;
             const n = d.lights.length, flash = lv > n;
@@ -906,6 +916,12 @@ class ClassicCluster {
             d.sentAng = ang; this.cr.set(d.needle, { rotate: round2(ang) }); this.sends++;
         }
         if (!d.pre) return;
+        if (d.path && !this.sweep) {
+            // the lights go by the needle while the revs climb (by the reading alone they came after it), and by the
+            // reading itself where that is higher, or the revs fall
+            const red = this.getSettings().redline, shown = d.path.u > 0 ? Math.max(d.path.p, d.path.r) : d.path.r;
+            this._lights(d, flashed(shiftLevel(shown, red), now));
+        }
         d.pieces.forEach((p, k) => {
             const turn = PL.coverTurn(k, ang);
             if (Math.abs(turn - p.turn) >= MOTION_MIN_DEG || (turn !== p.turn && (turn === 0 || turn === PL.coverTurn(k, F.A1)))) {
@@ -1018,6 +1034,9 @@ function shiftLevel(rpm, redline) {
     if (rpm >= redline) return 11;
     return Math.max(0, Math.min(10, Math.floor((rpm - (redline - 2000)) / 200) + 1));
 }
+
+/** At the redline (11) the lights flash: 11 on, 12 off, FLASH_HZ times a second. */
+function flashed(lv, now) { return lv === 11 && Math.floor(now / 1000 * FX.FLASH_HZ * 2) % 2 ? 12 : lv; }
 
 /** Run fn on a later turn of the event loop, so the HMI's events get in between. */
 const later = (fn) => setTimeout(fn, 0);

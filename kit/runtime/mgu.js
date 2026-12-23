@@ -54,8 +54,6 @@ const RHMI_RES = path.join(APP_ROOT, 'rhmiData', 'resources');
 /* ---------------- logging: SDK logger (DLT) + small rotating file ---------------- */
 const LOG_FILE = path.join(DATA_DIR, SPEC.id + '.log');
 const RUN_TAG = Date.now().toString(36);
-// drop drawn frames left by earlier runs
-try { fs.readdirSync(RHMI_RES).filter((f) => /^dyn_/.test(f)).forEach((f) => { try { fs.unlinkSync(path.join(RHMI_RES, f)); } catch (e) {} }); } catch (e) {}
 function fileLog(level, msg) {
     try {
         const st = fs.existsSync(LOG_FILE) ? fs.statSync(LOG_FILE) : null;
@@ -92,6 +90,46 @@ const log = {};
     };
 });
 
+// Drawn frames (the HMI screens' images without the GPU renderer, the home-screen widgets) are written to RAM, not to the
+// eMMC: /tmp is tmpfs (one mount for every process), and the HMI takes a frame from there as from the app's resource
+// folder, as long as it can read it (the folder and the files world-readable; mode 0770 gets RESOURCE_ERROR). Up to 4
+// rotating files an image, so this stays a few hundred KB. A head unit that refuses one: the resource folder again.
+const FRAME_DIR = path.join('/tmp', 'mgu-frames-' + SPEC.id + '-' + (process.getuid ? process.getuid() : 0));
+let frameRam = null;                    // null: not tried yet; true: frames in FRAME_DIR; false: in the resource folder
+// drop drawn frames left by earlier runs
+try { fs.readdirSync(RHMI_RES).filter((f) => /^dyn_/.test(f)).forEach((f) => { try { fs.unlinkSync(path.join(RHMI_RES, f)); } catch (e) {} }); } catch (e) {}
+try { fs.readdirSync(FRAME_DIR).forEach((f) => { try { fs.unlinkSync(path.join(FRAME_DIR, f)); } catch (e) {} }); } catch (e) {}
+/** Write a frame's PNG (file: its name in the resource folder); returns the path to hand to the HMI. */
+function writeFrame(file, png) {
+    if (frameRam !== false) {
+        try {
+            if (frameRam === null) {
+                try { fs.mkdirSync(FRAME_DIR, 0o755); } catch (e) { if (e.code !== 'EEXIST') throw e; }    // (node 8: no recursive)
+                fs.chmodSync(FRAME_DIR, 0o755);
+            }
+            const ram = path.join(FRAME_DIR, path.basename(file));
+            fs.writeFileSync(ram + '.tmp', png);
+            fs.chmodSync(ram + '.tmp', 0o644);
+            fs.renameSync(ram + '.tmp', ram);
+            if (frameRam === null) fileLog('INFO', 'frames: in RAM (' + FRAME_DIR + ')');
+            frameRam = true;
+            return ram;
+        } catch (e) {
+            frameRam = false;
+            fileLog('WARN', 'frames: not in RAM (' + (e && e.message || e) + '): written to the resource folder');
+        }
+    }
+    fs.writeFileSync(file + '.tmp', png);
+    fs.renameSync(file + '.tmp', file);
+    return file;
+}
+/** The HMI refused a frame: one from RAM sends the next ones to the resource folder. */
+function frameRefused(file, e) {
+    if (frameRam && file.indexOf(FRAME_DIR + '/') === 0) {
+        frameRam = false;
+        fileLog('WARN', 'frames: the HMI refused one from RAM (' + (e && e.message || e) + '): written to the resource folder from now on');
+    }
+}
 // crashes otherwise only reach DLT; keep the reason next to the app's log
 process.on('uncaughtException', (e) => { fileLog('FATAL', 'uncaught: ' + (e && e.stack || e)); process.exit(1); });
 process.on('exit', (code) => fileLog(code ? 'FATAL' : 'INFO', 'exit code ' + code + ' rss=' + Math.round(process.memoryUsage().rss / 1048576) + 'MB'));
@@ -277,19 +315,20 @@ class Ui {
             const rb = this.rhmi.getResourceBundle();
             // per-run file names: the HMI keeps state per resource path, so
             // names reused from an earlier run of the app get rejected
-            const file = path.join(RHMI_RES, 'dyn_' + RUN_TAG + '_' + name.toLowerCase() + '_' + (st.n++ % 4) + '.png');
+            let file = path.join(RHMI_RES, 'dyn_' + RUN_TAG + '_' + name.toLowerCase() + '_' + (st.n++ % 4) + '.png');
             const t0 = Date.now(), first = !st.shown;
-            const png = Buffer.isBuffer(frame) ? frame : frame.png();
+            // compared later with the next frame: these pixels, not what is drawn on the canvas meanwhile
+            const kept = px ? Buffer.from(px) : null;
+            const png = Buffer.isBuffer(frame) ? frame : await frame.pngAsync();
             const t1 = Date.now();
-            fs.writeFileSync(file + '.tmp', png);
-            fs.renameSync(file + '.tmp', file);
+            file = writeFrame(file, png);
             if (first) log.info('image ' + name + ': png written ' + (Date.now() - t0) + ' ms');
-            await rb.createResourceHandles([file]);
+            try { await rb.createResourceHandles([file]); } catch (e) { frameRefused(file, e); throw e; }
             const handle = rb.getResourceHandle(file);
             if (first) log.info('image ' + name + ': handle ' + JSON.stringify(handle));
             await c.setValue(0, cell || 'Graphic', handle, 'Asset');
             this.timing.png += t1 - t0; this.timing.push += Date.now() - t1;       // for the loop's log line
-            if (px) { st.lastPx = Buffer.from(px); st.lastPush = Date.now(); }       // a copy: the canvas may be drawn on again
+            if (kept) { st.lastPx = kept; st.lastPush = Date.now(); }
             if (first) { st.shown = true; log.info('image ' + name + ': shown after ' + (Date.now() - t0) + ' ms'); }
             // keep the image on screen and the one before it (the HMI may still show it while it
             // loads this one); release anything older

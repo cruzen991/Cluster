@@ -465,6 +465,20 @@ class Canvas {
      * half the encode time of level 4 for a slightly larger file.
      */
     png(level) {
+        return this._png(zlib.deflateSync(this._pngRows(), { level: level == null ? 1 : level }));
+    }
+
+    /**
+     * png() with the compression, most of its time, on zlib's own thread: the app's timers (a needle on the cluster)
+     * go on meanwhile. The pixels are taken now: the canvas may be drawn on again at once.
+     */
+    pngAsync(level) {
+        const rows = this._pngRows();
+        return new Promise((resolve, reject) => zlib.deflate(rows, { level: level == null ? 1 : level }, (e, z) => (e ? reject(e) : resolve(this._png(z)))));
+    }
+
+    /** The picture's rows as PNG takes them (a filter byte before each). */
+    _pngRows() {
         const w = this.w, h = this.h, d = this.d;
         // RGBA rows as they are, copied natively. Packing opaque frames to RGB in a JS loop
         // (832k pixels) took longer on the head unit than the extra quarter of data costs deflate:
@@ -472,6 +486,12 @@ class Canvas {
         const stride = w * 4 + 1, raw = Buffer.allocUnsafe(stride * h);
         const src = Buffer.from(d.buffer, d.byteOffset, d.length);
         for (let y = 0; y < h; y++) { raw[y * stride] = 0; src.copy(raw, y * stride + 1, y * w * 4, (y + 1) * w * 4); }
+        return raw;
+    }
+
+    /** The file, its rows compressed (idat). */
+    _png(idat) {
+        const w = this.w, h = this.h;
         const chunk = (type, body) => {
             const len = Buffer.alloc(4); len.writeUInt32BE(body.length, 0);
             const tb = Buffer.concat([Buffer.from(type, 'ascii'), body]);
@@ -484,7 +504,7 @@ class Canvas {
         return Buffer.concat([
             Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
             chunk('IHDR', ihdr),
-            chunk('IDAT', zlib.deflateSync(raw, { level: level == null ? 1 : level })),
+            chunk('IDAT', idat),
             chunk('IEND', Buffer.alloc(0)),
         ]);
     }
