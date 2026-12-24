@@ -1,5 +1,7 @@
 # ARC Cluster
 
+*Also here: [TurnCamera](apps/mx_turncamera/README.md), the side camera on the stock cluster with the turn signal.*
+
 A custom instrument cluster for BMWs with iDrive 7 (MGU head unit, Live Cockpit Professional): one large
 tachometer in the middle, the speed and gear inside it, and big readouts either side. It is an app for the
 [MGU Store](https://github.com/robertnisipeanu/mgu-store) and draws through
@@ -192,6 +194,8 @@ Preview on a PC (no SDK, nothing installable): `python3 kit/tools/build.py --pre
 then `node kit/tools/preview.js dist/mx_classic_cluster preview wait=8 render`.
 
 ## Credits and licences
+
+TurnCamera (`apps/mx_turncamera`, `native/turncamera-video`) has its own: see its README. The rest is about ARC Cluster.
 
 The app's own files: MIT (`LICENSE`). Orbitron (`kit/runtime/fonts/orb*.json`): SIL Open Font License 1.1, The
 Orbitron Project Authors. `cluster_render_client.js`: MPL-2.0 (Robert Nisipeanu). `kit/`: MIT (cauliflowermossgrape,

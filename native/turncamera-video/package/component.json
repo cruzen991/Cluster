@@ -1,0 +1,32 @@
+{
+  "id": "turncamera-video",
+  "kind": "tool",
+  "version": "0.1.0",
+  "license": "GPL-3.0-or-later",
+  "title": "TurnCamera video",
+  "description": "The part of TurnCamera that runs in the background: it takes the side camera's video and draws it on the cluster's map while the app asks for it. It starts together with the app.",
+  "optional": true,
+  "uninstallable": true,
+  "mguHmi": ["ID7"],
+  "requires": {
+    "mgu-deploy": "0.7.11",
+    "cluster-render": "0.9.2"
+  },
+  "files": [
+    { "path": "turncamera-video", "mode": "0755" },
+    { "path": "COPYING", "mode": "0644" },
+    { "path": "NOTICE", "mode": "0644" },
+    { "path": "LICENSE-MPL-2.0.txt", "mode": "0644" },
+    { "path": "LICENSE-MFX-MIT.txt", "mode": "0644" }
+  ],
+  "units": [
+    { "name": "turncamera-video.socket" },
+    { "name": "turncamera-video.service" }
+  ],
+  "enable": [
+    { "unit": "turncamera-video.socket", "target": "sockets.target" }
+  ],
+  "recmgr": ["turncamera-video"],
+  "crashNames": ["turncamera-video"],
+  "restart": ["turncamera-video.service"]
+}

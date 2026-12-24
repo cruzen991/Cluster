@@ -1,0 +1,39 @@
+turncamera-video, a changed version of szs-sidecam 0.2.2, Copyright (C) 2026 SzymonStach19, GPL-3.0-or-later (COPYING).
+Changes Copyright (C) 2026 cruzen991: the names of the program, its socket, its folders, its units and its receiver on the media bus;
+the build (build.sh). Its sources: https://github.com/cruzen991/Cluster, native/turncamera-video.
+`turncamera-video --version` prints the number of the sources a file was built from; docker/source-id.sh prints the same
+number for a copy of them.
+
+vendor/ is from https://github.com/robertnisipeanu/idrive-apps at commit 99f6fe98d2f134c9d259662c1f6858c15f1972a0,
+Copyright (C) 2026 Robert Nisipeanu; map_rect.h and source_crop.h are by the author named in them.
+
+vendor/waze-on-cluster/, from native/waze-on-cluster (src/, test/ and abi/), GPL-3.0-or-later:
+  nal_reader.*, rtp_h264.*, bit_reader.h     the stream's packets put together to whole H.264 units
+  packet_queue.h                             the packets on their way from the bus library's thread
+  avb_source.*                               the stream joined on the head unit's media bus
+  decoder_msdk.*, map_rect.h, source_crop.h  the head unit's H.264 decoder
+  sps_info.*                                 a stream's parameter set
+  fake_msdk.*                                a stand-in for the decoder's library, for the tests only
+  abi/*.symbols                              the names the head unit's libraries have
+  Changed, and marked so in the files: sps_info.* (SpsInfo::full_range added), avb_source.cpp (the receiver's name),
+  fake_msdk.* (a real parameter set is read too; on_sync; damaged). The rest is as it is.
+
+vendor/waze-on-cluster/mfx/: the parts it uses of the headers of Intel's Media SDK 1.x, Copyright (c) 2007-2019 Intel
+Corporation, MIT (mfx/LICENSE; in the package LICENSE-MFX-MIT.txt).
+
+vendor/cluster-render/, from native/cluster-render (client/, include/ and kit/), MPL-2.0 (its LICENSE; in the package
+LICENSE-MPL-2.0.txt), all as it is: client.cpp, protocol.cpp, cluster_render/* (the renderer's own client), yuv_atlas.* and
+frame_clock.h (how a picture is laid out for it).
+
+package/turncamera-video.service and .socket follow the same repository's systemd units, which found out the user, the groups and
+the order the head unit needs.
+
+src/cam_tag.*: where the camera unit writes into its stream which camera a picture is from was read from the program
+mgu-camcluster of https://github.com/IterioDev/car-apps (tools/iteriodev-turnview), which is released as a whole under
+GPL-3.0-or-later (its LICENSE.camcluster). That fact was taken, no code.
+
+On the head unit the program uses the head unit's own libraries (Intel's Media SDK and VA-API, the media bus, the C and C++
+libraries). None of them is included.
+
+The tests use ffmpeg's program and libraries (with x264) when the computer has them, and the cluster renderer's own service.
+Nothing of theirs is included.

@@ -1,0 +1,56 @@
+{
+  "id": "mx_turncamera",
+  "title": "TurnCamera",
+  "description": "Driving in D with the turn signal on, the side camera of that side shows on the cluster in the whole place of the map (much like in a Hyundai or Kia): for 3 flashes after a tap of the stalk, for as long as the signal flashes with it pushed all the way. Needs the 360 cameras (view from above) and the middle of the cluster set to the map. Only an aid: always look in the mirrors and over your shoulder",
+  "version": "0.1.0",
+  "mguAppStartType": "autostart",
+  "vendor": "custom",
+  "loggingId": "OATC",
+  "iconGlyph": "camera",
+  "signals": {
+    "de.bmw.body.Light": {
+      "StatusFunctionsIndicators": "s",
+      "_optional": "the turn signal: without it only the test on the app's page shows the camera"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs"
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "statusGearboxDrive": "s",
+      "DataPowerTrain2": "s",
+      "_optional": "the gear: the signal shows the camera only in D, so without it only the test on the app's page does; not in D for a while: the cameras are given back"
+    },
+    "de.bmw.infotainment.video.cameraproxy.ICAM2Proxy": {
+      "currentState": "rs",
+      "_methods": ["clientAttach", "clientDetach", "changeState"],
+      "_optional": "asks the camera unit for the side camera (one of two ways)"
+    },
+    "de.bmw.dass.XView3D": {
+      "CurrentState": "rs",
+      "_methods": ["changePerspective"],
+      "_optional": "asks the camera unit for the side camera (the other way, for cars where the first is ignored)"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "TurnCamera",
+      "buttons": [
+        ["BTN_SETTINGS", "Settings"]
+      ]
+    }
+  ],
+  "settings": [
+    { "key": "active", "label": "Camera with the turn signal", "type": "bool", "default": true },
+    { "key": "drivers", "label": "Driver profiles", "type": "choice", "default": "all",
+      "options": [["all", "One switch for everyone"], ["own", "Each has its own switch"]] },
+    { "key": "mirror", "label": "Picture as in a mirror", "type": "bool", "default": false, "reset": 1 },
+    { "key": "hold", "label": "After the turn signal", "type": "choice", "default": "2",
+      "options": [["0", "Gone at once"], ["1", "1 s more"], ["2", "2 s more"], ["3", "3 s more"], ["5", "5 s more"]] },
+    { "key": "minSpeed", "label": "From what speed", "type": "choice", "default": "0",
+      "options": [["0", "Any speed"], ["8", "From 5 mph"], ["16", "From 10 mph"], ["32", "From 20 mph"], ["48", "From 30 mph"], ["72", "From 45 mph"]] },
+    { "key": "ready", "label": "Cameras", "type": "choice", "default": "signal",
+      "options": [["signal", "Switched on with the turn signal"], ["always", "Ready for the whole drive (quicker)"]] }
+  ]
+}

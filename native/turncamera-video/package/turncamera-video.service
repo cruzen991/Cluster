@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 SzymonStach19
+# The user, the groups and the order after the media bus are those waze-on-cluster.service found to be needed.
+[Unit]
+Description=turncamera-video: a side camera's picture on the cluster's map while the TurnCamera app asks for it
+RequiresMountsFor=/var/opt
+Requires=turncamera-video.socket
+# It draws through the shared cluster renderer, whose own socket starts it.
+Wants=cluster-render.socket
+After=local-fs.target turncamera-video.socket cluster-render.socket
+# The media bus the camera's stream is on. For the order only: without them it starts all the same.
+After=ufipc_daemon.service avbstreamhandler.service
+
+[Service]
+# hmi_5000 may use the graphics chip's decoder, mgu_ufipc joins the media bus, tm_oap_app reaches the renderer.
+User=hmi_5000
+Group=hmi_5000
+SupplementaryGroups=mgu_ufipc tm_oap_app
+# A piece of the stream asked by hand goes there; it stays until the next start of the head unit.
+RuntimeDirectory=turncamera-video
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStart=/var/opt/turncamera-video/current/turncamera-video
+# The head unit's default is to throw a service's words away.
+StandardOutput=journal
+StandardError=journal
+# Level with the head unit's own screens, not ahead of them.
+Slice=standard.slice
+MemoryLimit=256M
+TasksMax=64
+LimitCORE=1
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+Restart=on-failure
+# Clear of systemd's limit (5 starts in 10 s), which would also close the socket until the next start of the car.
+RestartSec=5
