@@ -335,8 +335,61 @@ function duskTopBackground() {
     });
 }
 
-const BACKGROUNDS = { dusk: duskBackground, duskTop: duskTopBackground, grid: gridBackground };      // 0.15.1: Graphite and Twin glow gone
+/*
+ * "Speed streaks" (0.22.0): thin red diagonal streaks across the upper half, each fading out at both ends, on pure
+ * black, and nothing but black along the bottom. The same picture every time (its own number sequence). Held back
+ * behind the readouts at the sides, so their figures stay the brightest thing there. All sizes in half-size pixels.
+ */
+const STREAKS = 46, STREAK_DIR = [0.952, -0.306];                          // rising to the right, about 18 degrees
+const STREAK_CALM = [{ x: 160, y: 172, rx: 125, ry: 130 }, { x: 800, y: 172, rx: 125, ry: 130 }];
+function streaksBackground() {
+    const e = new Float32Array(BG_W * BG_H), ux = STREAK_DIR[0], uy = STREAK_DIR[1];
+    let seed = 20;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    for (let k = 0; k < STREAKS; k++) {
+        const x0 = -150 + 1080 * rnd(), y0 = 10 + 225 * rnd(), len = 80 + 250 * rnd(), wide = rnd();
+        const half = wide > 0.85 ? 1.5 : wide > 0.5 ? 0.9 : 0.55, lum = 0.25 + 0.7 * rnd(), reach = half + 1;
+        const xa = Math.max(0, Math.floor(x0 - reach)), xb = Math.min(BG_W - 1, Math.ceil(x0 + len * ux + reach));
+        for (let x = xa; x <= xb; x++) {
+            const mid = y0 + (x - x0) * uy / ux, ya = Math.max(0, Math.floor(mid - reach * 1.4)), yb = Math.min(BG_H - 1, Math.ceil(mid + reach * 1.4));
+            for (let y = ya; y <= yb; y++) {
+                const px = x + 0.5 - x0, py = y + 0.5 - y0, along = (px * ux + py * uy) / len;
+                if (along <= 0 || along >= 1) continue;
+                const cover = Math.max(0, Math.min(1, half + 0.5 - Math.abs(py * ux - px * uy)));
+                const v = lum * cover * Math.pow(Math.sin(Math.PI * along), 1.4), i = y * BG_W + x;
+                if (v > e[i]) e[i] = v;
+            }
+        }
+    }
+    return fieldBackground((x, y) => {
+        let t = e[(y | 0) * BG_W + (x | 0)];
+        if (t <= 0) return [0, 0, 0];
+        t *= 1 - smooth((y - 120) / 125);
+        for (const q of STREAK_CALM) t *= 1 - 0.62 * smooth(1.6 - 1.6 * Math.hypot((x - q.x) / q.rx, (y - q.y) / q.ry));
+        return [255 * t, 26 * t, 34 * t];
+    });
+}
+
+const BACKGROUNDS = { dusk: duskBackground, duskTop: duskTopBackground, streaks: streaksBackground, grid: gridBackground };      // 0.15.1: Graphite and Twin glow gone
 function background(kind) { return (BACKGROUNDS[kind] || duskBackground)(); }
+/**
+ * A background for a layout that leaves BMW's bottom bar uncovered (0.22.0): black by the time it reaches the bar
+ * (STRIP_TOP), so the two join without an edge. Dusk and the grid, brightest along the bottom, are drawn in to end
+ * there first, so their glow is not lost with the strip.
+ */
+function openBackground(bg, kind) {
+    const cv = new Canvas(bg.w, bg.h), row = bg.w * 4, k = 720 / bg.h, end = STRIP_TOP / k;
+    const drawnIn = kind !== 'duskTop' && kind !== 'streaks';
+    for (let y = 0; y < bg.h; y++) {
+        const sy = drawnIn ? Math.min(bg.h - 1, (y + 0.5) * bg.h / end - 0.5) : y, y0 = Math.max(0, Math.floor(sy)), y1 = Math.min(bg.h - 1, y0 + 1), f = Math.max(0, sy - y0);
+        const e = Math.max(0, Math.min(1, ((y + 0.5) * k - (STRIP_TOP - 90)) / 75)), m = 1 - e * e * (3 - 2 * e);
+        for (let i = 0; i < row; i += 4) {
+            for (let c = 0; c < 3; c++) cv.d[y * row + i + c] = Math.round((bg.d[y0 * row + i + c] * (1 - f) + bg.d[y1 * row + i + c] * f) * m);
+            cv.d[y * row + i + 3] = 255;
+        }
+    }
+    return cv;
+}
 
 /**
  * The needle alone, pointing straight up, for the "rotating layer" mode: the renderer turns this
@@ -447,7 +500,8 @@ function gpuTabular(p, key, q, x, base, val, size, col, unit) {
 const ROW = { l1: 46, v1: { x: 60, y: 80, w: 420, h: 84 }, b1: 156, l2: 226, v2: { x: 60, y: 260, w: 420, h: 84 }, b2: 336,
     bar: { x: 140, y: 410, w: 260 }, foot: { x: 0, y: 436, w: 540, h: 56 }, fb: 476 };
 
-/** Oil / coolant / fuel / range. v: { oil, cool (strings), oilWarn, coolWarn, tu ('°F'), fuel (0..1|null), range } */
+/** Oil / coolant / fuel / intake. v: { oil, cool, intake (strings), oilWarn, coolWarn, tu ('°F'), fuel (0..1|null), lowFuel }
+ * (0.22.0: no range, BMW's own bottom bar shows it; the intake temperature, which it doesn't, moved here from our row) */
 /* oil and coolant figures: 20 % smaller than boost's 96 (0.15.4), on the same baselines */
 const TEMP_FIG = 77;
 
@@ -458,26 +512,26 @@ function drawLeft(p, v) {
     p.cell('lbl2', { x: 0, y: 196, w: 540, h: 40 }, 'x', (cv) => LBL(cv, X, ROW.l2, 'COOLANT'));
     tabular(p, 'cool', ROW.v2, X, ROW.b2, v.cool, TEMP_FIG, v.coolWarn ? ORANGE : WHITE, v.tu);
     const fb = v.fuel == null ? -1 : Math.round(Math.max(0, Math.min(1, v.fuel)) * 40), low = !!v.lowFuel;
-    p.cell('bar', { x: 90, y: ROW.bar.y - 8, w: 360, h: 26 }, fb + '|' + low, (cv) => {
+    p.cell('bar', { x: 60, y: ROW.bar.y - 8, w: 390, h: 26 }, fb + '|' + low, (cv) => {
         const b = ROW.bar;
         cv.roundRect(b.x, b.y, b.w, 10, 5, '#1e2126');
         if (fb >= 0) cv.roundRect(b.x, b.y, Math.max(10, b.w * fb / 40), 10, 5, low ? AMBER : fb <= 5 ? ORANGE : WHITE);
         for (let k = 1; k < 4; k++) cv.fillRect(b.x + b.w * k / 4 - 1.5, b.y - 2, 3, 14, '#000000');
         cv.text('E', b.x - 16, b.y + 11, 18, low ? AMBER : DIM, { font: 'orbm', align: 'right', literal: true });
         cv.text('F', b.x + b.w + 16, b.y + 11, 18, DIM, { font: 'orbm', literal: true });
+        if (low) pumpIcon(cv, 70, b.y - 7, AMBER);          // low fuel: a pump before E
     });
-    p.cell('range', ROW.foot, v.range + '|' + low, (cv) => {
-        if (!low) return cv.text(v.range, X, ROW.fb, 26, WHITE, { font: 'orb', align: 'center', literal: true });
-        // low fuel (0.18.1): amber, a pump before it, the pair centred
-        const tw = cv.textWidth(v.range, 26, { font: 'orb', literal: true }), w = 26 + 12 + tw, x0 = Math.round(X - w / 2);
-        pumpIcon(cv, x0, ROW.fb - 24, AMBER);
-        cv.text(v.range, x0 + 38, ROW.fb, 26, AMBER, { font: 'orb', literal: true });
+    p.cell('intake', ROW.foot, v.intake, (cv) => {
+        const val = String(v.intake == null ? '--' : v.intake), a = { font: 'orbm', literal: true, spacing: 3 }, b = { font: 'orb', literal: true };
+        const lw = cv.textWidth('INTAKE', 15, a), x0 = Math.round(X - (lw + 12 + cv.textWidth(val, 24, b)) / 2);
+        cv.text('INTAKE', x0, ROW.fb - 1, 15, DIM, a);
+        cv.text(val, x0 + lw + 12, ROW.fb, 24, WHITE, b);
     });
 }
 
 /*
  * Warning states (0.18.1), which the stock cluster shows and this one hides: low fuel (the range under 40 miles,
- * 64 km, or without a range the tank under a tenth): the range, its bar and E amber with a pump icon; ice (outside
+ * 64 km, or without a range the tank under a tenth): the fuel bar and E amber with a pump icon; ice (outside
  * 3 °C / 37 °F or colder, as BMW's own warning): the outside temperature ice blue with a snowflake.
  */
 const AMBER = [255, 170, 20], ICE = [120, 200, 255];
@@ -677,7 +731,7 @@ function roundD(cv, f, g, dx, dy, k, col) {
 }
 
 module.exports = {
-    bigText, needleSprite, gridBackground, duskBackground, duskTopBackground, background, BACKGROUNDS, BG_W, BG_H,
+    flakeIcon, pumpIcon, bigText, needleSprite, gridBackground, duskBackground, duskTopBackground, streaksBackground, background, openBackground, BACKGROUNDS, BG_W, BG_H,
     THEMES, themeOf, tintBackground, AMBER, ICE, LOW_RANGE_KM, ICE_C, BOOST_DROP, boostRow, BOOST_BAR, boostBarU, drawBoostBar, TEMP_FIG, NOTCH_SCALE, STRIP_TOP, GEAR_WINDOW, OPEN_SCALE, LETTER_TOP, LETTER_WINDOW, stripOpen, stripShrinks, stripTop, stripCovers, DW, DH, DCX, DCY, R, NL, NUM_BOX, NEEDLE_IN, arcLayout, arcFace, numerals, numeralLevels, pasteNumeral, faceWith, arcFx,
     Panel, drawLeft, drawRight, drawStrip, drawCentre,
     CENTRE_GEAR, CENTRE_SPEED, CENTRE_SPEED_BASE, CENTRE_UNIT, CENTRE_GEAR_BASE, CENTRE_GEAR_SIZE, R_PROG, W_PROG, R_LIGHTS, W_LIGHTS, NUM_SIZE, NUM_GROW, NUM_REACH, ROW, figW, WHITE, ORANGE, DIM, NEEDLE_RED,

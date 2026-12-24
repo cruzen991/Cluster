@@ -32,6 +32,7 @@ const F = require('./faces');
 const FX = require('./fx');
 const A = require('./arc');
 const PL = require('./preload');
+const M = require('./moon');
 const { NeedlePath } = require('./needlepath');
 let rgba;
 try { ({ rgba } = require('./kit/canvas')); } catch (e) { ({ rgba } = require('../../kit/runtime/canvas')); }
@@ -239,7 +240,7 @@ class ClassicCluster {
      */
     build() {
         const s = this.getSettings();
-        const key = JSON.stringify([s.shift, s.style, s.arcBg, s.notch, s.bottomStrip, !!s.torqueShow, s.boostStyle, s.units, s.redline, s.tempUnit, s.dx, s.dy, s.backdrop, s.needles, s.retake, !!this.preloadOff]);
+        const key = JSON.stringify([s.shift, s.style, s.layout, s.arcBg, s.notch, s.bottomStrip, !!s.torqueShow, s.boostStyle, s.units, s.redline, s.tempUnit, s.dx, s.dy, s.backdrop, s.needles, s.retake, !!this.preloadOff]);
         if (!this.cr || key === this.faceKey) return;
         this.faceKey = key;
         const gen = this.buildGen = (this.buildGen || 0) + 1, cr = this.cr;
@@ -251,16 +252,17 @@ class ClassicCluster {
                 const art = this.arcArt(o);
                 later(() => {
                     if (!live()) return;
-                    const bk = A.BACKGROUNDS[s.arcBg] ? s.arcBg : 'dusk';
-                    if (!art.bg || art.bgKind !== bk) { art.bg = A.background(bk); art.bgKind = bk; }
                     // the pre-loaded art, each part on a turn of its own (tens of ms each here, more on the head unit)
                     const pre = s.needles === 'preload' && !this.preloadOff;
+                    const moon = pre && s.layout === 'moon';                // Half Moon is drawn pre-loaded only (moon.js)
+                    const bk = A.BACKGROUNDS[s.arcBg] ? s.arcBg : 'dusk', open = moon || A.stripOpen(s.bottomStrip), kind = bk + (moon ? ' moon' : open ? ' open' : '');
+                    if (!art.bg || art.bgKind !== kind) { const bg = open ? A.openBackground(A.background(bk), bk) : A.background(bk); art.bg = moon ? M.shadeBackground(bg) : bg; art.bgKind = kind; }
                     later(() => {
                         if (!live()) return;
-                        if (pre) this.preArt(art, o, s);
+                        if (pre && !moon) this.preArt(art, o, s);
                         later(() => {
                             if (!live()) return;
-                            if (pre) this.preAtlases(art, s);
+                            if (moon) this.moonAtlases(art); else if (pre) this.preAtlases(art, s);
                             later(() => { if (live()) this._arcLayers(s, o, art, t0); });
                         });
                     });
@@ -310,12 +312,18 @@ class ClassicCluster {
 
     /** The arc style's layers (see arc.js). */
     _arcLayers(s, o, art, t0) {
+        const moon = s.layout === 'moon' && s.needles === 'preload' && !this.preloadOff;
+        // Half Moon never covers BMW's bottom bar, whatever the setting: covered, the KOMBI draws black boxes, one of
+        // them on this arc's right end (moon.js)
+        if (moon) s = Object.assign({}, s, { bottomStrip: 'open' });
         const cr = this.cr, L = A.arcLayout(s.dy, s.notch, s.bottomStrip);
         const open = A.stripOpen(s.bottomStrip);
         Object.keys(this.refs).forEach((k) => cr.drop(this.refs[k]));
         // the glyph atlases never change: kept for a pre-loaded rebuild on this connection, dropped otherwise
         const willPreload = s.needles === 'preload' && !this.preloadOff;
-        if (!willPreload) this.dropAssets();
+        const assetsOf = willPreload ? (moon ? 'moon' : 'arc') : '';
+        if (!willPreload || (this.assetsOf && this.assetsOf !== assetsOf)) this.dropAssets();     // the other layout's figures: not kept
+        this.assetsOf = assetsOf;
         const R = this.refs = {};
         const base = { target: TARGET, visible: true, contend: s.retake ? 1 : 0 };
         const img = (q) => cr.image(Object.assign({}, base, q));
@@ -352,6 +360,7 @@ class ClassicCluster {
         this._sendBg(art.bg);
 
         this.mode = s.needles === 'shader' ? 'shader' : s.needles === 'redraw' ? 'redraw' : s.needles === 'preload' && !this.preloadOff ? 'preload' : 'rotate';
+        if (moon) return this._moonLayers(s, o, art, t0, base, img, R);
         if (this.mode === 'preload') return this._preLayers(s, o, art, t0, L, base, img, R);
         const spec = A.arcFx(o);
         if (!s.shift) spec.lights = null;
@@ -389,8 +398,8 @@ class ClassicCluster {
         this.dials = { tach: d };
 
         this.panels = {};
-        for (const k of ['centre', 'left', 'right', 'strip']) {
-            R[k] = img(Object.assign({ z: k === 'centre' ? 3 : 1 }, L[k], k === 'strip' && A.stripShrinks(s.bottomStrip) ? { visible: false } : {}));
+        for (const k of PANELS(s)) {
+            R[k] = img(Object.assign({ z: k === 'centre' ? 3 : 1 }, L[k]));
             this.panels[k] = { ref: R[k], p: new A.Panel(L[k].iw || L[k].w, L[k].ih || L[k].h) };
         }
         this.panelAt = 0; this.slow = null;
@@ -491,7 +500,7 @@ class ClassicCluster {
             right: bar ? { boost: ['figs60', A.BOOST_BAR.val] } : Object.assign({ boost: ['figs96', A.boostRow(!!s.torqueShow).v] }, s.torqueShow ? { torque: ['figs96', A.ROW.v2] } : {}),
             centre: { speed: ['figs118', A.CENTRE_SPEED], gear: ['gear', A.CENTRE_GEAR] }, strip: {} };
         this.panels = {};
-        for (const key of ['centre', 'left', 'right', 'strip']) {
+        for (const key of PANELS(s)) {
             const Lk = L[key], z = key === 'centre' ? 31 : 1, kk = Lk.iw ? Lk.w / Lk.iw : 1;
             // a panel with strips (PANEL_BANDS) is sent as a layer per strip: the rest of it is never drawn
             const bands = key === 'right' && bar ? PL.PANEL_BANDS.rightBar : key === 'right' && !s.torqueShow ? PL.PANEL_BANDS.rightLow : PL.PANEL_BANDS[key];
@@ -499,7 +508,7 @@ class ClassicCluster {
                 R[key + '#' + i] = img(Object.assign({ z, x: Lk.x + Math.round(b.x * kk), y: Lk.y + Math.round(b.y * kk), w: Math.round(b.w * kk), h: Math.round(b.h * kk) },
                     kk !== 1 ? { iw: b.w, ih: b.h, sampling: 'bilinear' } : {}));
             });
-            else R[key] = img(Object.assign({ z }, Lk, key === 'strip' && A.stripShrinks(s.bottomStrip) ? { visible: false } : {}));
+            else R[key] = img(Object.assign({ z }, Lk));
             const p = new A.Panel(Lk.iw || Lk.w, Lk.ih || Lk.h);
             p.gpu = {};
             Object.keys(FIELDS[key]).forEach((f) => {
@@ -537,6 +546,90 @@ class ClassicCluster {
         Object.keys(this.needles).forEach((x) => { this.needles[x].sent = null; });
         this.log.info(count + ' layers (arc, pre-loaded), drawn in ' + (Date.now() - t0) + ' ms');
     }
+
+    /** The Half Moon layout's glyph atlases: the speed at 190 px, oil / coolant / boost at 60, the gear. */
+    moonAtlases(art) {
+        if (art.moonAtlases) return;
+        const q = M.FIELDS;
+        art.moonAtlases = { figs190: M.crisp(PL.atlas('tabular', M.SPEED, q.speed.q.h, M.SPEED_BASE), M.SPEED / 110), figs60: PL.atlas('tabular', M.FIG, q.oil.q.h, 54),
+            gear: PL.atlas('gear', A.CENTRE_GEAR_SIZE, q.gear.q.h, 60) };
+    }
+
+    /**
+     * The Half Moon layout (moon.js), pre-loaded: the blocks, their glow and the shift lights one effect layer, the
+     * needle and numerals pictures the renderer turns and scales, the figures effect layers over small still pictures.
+     */
+    _moonLayers(s, o, art, t0, base, img, R) {
+        const cr = this.cr, y0 = s.dy || 0, max = o.max;
+        this.moonAtlases(art);
+        const spec = M.arcSpec({ max, redline: o.redline, shift: s.shift });
+        const place = (q) => ({ x: q.x, y: q.y + y0, w: q.w, h: q.h });
+        const d = { spec: { max }, pre: true, moon: true, pending: false, needleAt: F.A0, rpmSeq: null, needleAnimAt: 0, lv: 0, lit: 0, sentV: '', pieces: [], lights: [] };
+        d.ref = R.dial = cr.effect(Object.assign({}, base, { z: 2 }, place(M.ARC), { fs: M.arcShader(spec) }));
+        this._moonColour(d, 'red');
+        this._moonV(d);
+        d.nums = art.nums.map((n) => {
+            const [x, y] = M.numeralAt(n.n, max), cv = n.sprites[n.sprites.length - 1], sc = PL.numeralScale(0, n.n), red = n.n * 1000 >= o.redline;
+            const ref = R['num' + n.n] = img({ z: 23, x: Math.round(x - cv.w / 2), y: y0 + Math.round(y - cv.h / 2), w: cv.w, h: cv.h, sampling: 'bilinear', sx: sc, sy: sc, opacity: M.numeralOpacity(sc, red) });
+            cr.pixels(ref, null, buf(cv));
+            return { ref, n: n.n, s: sc, red, fades: true };
+        });
+        const nd = M.needleSprite('red');
+        d.needle = R.needle = img({ z: 30, x: nd.x, y: nd.y + y0, w: nd.w, h: nd.h, px: nd.px, py: nd.py, rotate: M.angle(F.A0), sampling: 'bilinear' });
+        cr.pixels(d.needle, null, buf(nd.cv));
+        this.dials = { tach: d };
+
+        const assets = this.assetRefs || {}, atlases = art.moonAtlases;
+        Object.keys(atlases).forEach((key) => {
+            if (assets[key]) return;
+            const at = atlases[key];
+            assets[key] = cr.asset({ target: TARGET, format: 'r8', w: at.cv.w, h: at.cv.h, sampling: 'bilinear' });
+            cr.pixels(assets[key], null, at.r8);
+        });
+        this.assetRefs = assets;
+        this.panels = {};
+        Object.keys(M.PANELS).forEach((key) => {
+            const q = M.PANELS[key];
+            R[key] = img(Object.assign({ z: 3 }, place(q)));
+            const p = new A.Panel(q.w, q.h);
+            p.gpu = {};
+            this.panels[key] = { ref: R[key], p, bands: null };
+        });
+        Object.keys(M.FIELDS).forEach((f) => {
+            const { panel, atlas, q } = M.FIELDS[f], at = atlases[atlas];
+            const ref = R[panel + '_' + f] = cr.effect(Object.assign({}, base, { z: 31 }, place(q), { fs: PL.readoutShader(q.w, q.h, at) }));
+            cr.bind(ref, 'u_font', assets[atlas]);
+            cr.uniform(ref, 'u_g', [-1, -1, -1, -1]);
+            cr.uniform(ref, 'u_x', [-10000, -10000, -10000, -10000]);
+            cr.uniform(ref, 'u_col', [1, 1, 1, 1]);
+            this.panels[panel].p.gpu[f] = { ref, at, text: '', col: A.WHITE, cx: 0, unitW: 0, sent: '' };
+        });
+        const bar = R.right_boostBar = cr.effect(Object.assign({}, base, { z: 4 }, place(M.BAR.q), { fs: PL.segbarShader(M.BAR.spec) }));
+        cr.uniform(bar, 'u_v', [0, -1, 0, 0]);
+        this.panels.right.p.gpu.boostBar = { ref: bar, bar: true, u: [0, -1], sent: '0 -1' };
+        this.panelAt = 0; this.slow = null;
+        this._themeStart(art, o);
+
+        const count = Object.keys(R).length;
+        this.groups = {};
+        const g = (name, refs) => refs.forEach((ref) => { if (ref) this.groups[ref] = name; });
+        g('background', [R.back]); g('dials', [R.dial]);
+        g('moving', Object.keys(R).filter((x) => /^num\d|^needle$/.test(x)).map((x) => R[x]));
+        g('readouts', Object.keys(R).filter((x) => /^(centre|left|right)/.test(x)).map((x) => R[x]));
+        this.state.layers = {}; this.state.why = {};
+        this.sends = 0;
+        this.layerCount = count;
+        Object.keys(this.needles).forEach((x) => { this.needles[x].sent = null; });
+        this.log.info(count + ' layers (half moon), drawn in ' + (Date.now() - t0) + ' ms');
+    }
+    /** Half Moon's blocks lit and lights' level: one uniform, when either changes. */
+    _moonV(d) {
+        const v = d.lit + ' ' + d.lv;
+        if (v === d.sentV) return;
+        d.sentV = v;
+        this.cr.uniform(d.ref, 'u_v', [d.lit, d.lv, 0, 0]); this.sends++;
+    }
+    _moonColour(d, theme) { const c = A.THEMES[theme].core; this.cr.uniform(d.ref, 'u_col', [0, 1, 2].map((i) => Math.round(c[i] / 255 * 1000) / 1000).concat([1])); }
 
     _layers(s, faceOpts, speedo, tach, t0) {
         this.arc = false; this.panels = null;
@@ -694,8 +787,9 @@ class ClassicCluster {
         const { art, o } = this.themeCtx;
         art.themes = art.themes || {};
         const t = art.themes[theme] = art.themes[theme] || {};
-        if (!t.needle) t.needle = A.needleSprite(Object.assign({}, o, { theme }));
-        if (!t.lits && this.dials && this.dials.tach && this.dials.tach.pre) t.lits = PL.PIECES.map((P, k) => PL.litPiece(k, A.THEMES[theme].core).cv);
+        const moon = !!(this.dials && this.dials.tach && this.dials.tach.moon);
+        if (moon) { if (!t.moonNeedle) t.moonNeedle = M.needleSprite(theme); } else if (!t.needle) t.needle = A.needleSprite(Object.assign({}, o, { theme }));
+        if (!moon && !t.lits && this.dials && this.dials.tach && this.dials.tach.pre) t.lits = PL.PIECES.map((P, k) => PL.litPiece(k, A.THEMES[theme].core).cv);
         // the background in the mode's colour (0.18.0), for the background chosen now
         if (art.bg && (!art.bgTint || art.bgTint.kind !== art.bgKind)) art.bgTint = { kind: art.bgKind, red: art.bg };
         if (art.bgTint && !art.bgTint[theme]) art.bgTint[theme] = A.tintBackground(art.bg, theme);
@@ -708,7 +802,10 @@ class ClassicCluster {
         if (this.mode === 'shader') return;                    // its colours are in its shader (not a mode the app uses)
         this.themeNow = theme;
         const t = this._themeArt(theme);
-        if (d.pre) {
+        if (d.moon) {
+            this._moonColour(d, theme);
+            this.cr.pixels(d.needle, null, buf(t.moonNeedle.cv));
+        } else if (d.pre) {
             d.pieces.forEach((p, i) => this.cr.pixels(p.lit, null, buf(t.lits[i])));
             this.cr.pixels(d.needle, null, buf(t.needle.cv));
         } else {
@@ -768,7 +865,8 @@ class ClassicCluster {
         // the boost bar; the rest (and everything where the figures are pictures) every PANEL_MS
         const gpu = this.panels.centre.p.gpu, bar = this.panels.right.p.gpu && this.panels.right.p.gpu.boostBar;
         const quick = gpu ? v.speedText + '|' + v.gearText : '';
-        if (bar && !this.sweep) { bar.u = A.boostBarU(v.boostPsi, this.peakShown); this._readout(bar); }
+        const moon = !!(d && d.moon);
+        if (bar && !this.sweep) { bar.u = moon ? M.barU(v.boostPsi) : A.boostBarU(v.boostPsi, this.peakShown); this._readout(bar); }
         if (now - this.panelAt < PANEL_MS && !(gpu && quick !== this.quickShown)) return;
         this.quickShown = quick;
         this.panelAt = now;
@@ -789,11 +887,14 @@ class ClassicCluster {
         // each change is a picture of its own
         if (this.peakShown !== this.peak && (!this.peak || now - (this.peakShownAt || 0) >= PEAK_SHOW_MS)) { this.peakShown = this.peak; this.peakShownAt = now; }
         const t = arcTexts(s, Object.assign({}, v, sl.v, { peakPsi: this.peakShown }), this.sweep);
-        A.drawCentre(this.panels.centre.p, t.centre);
-        A.drawLeft(this.panels.left.p, t.left);
-        A.drawRight(this.panels.right.p, t.right);
-        A.drawStrip(this.panels.strip.p, t.strip);
-        for (const k of ['centre', 'left', 'right', 'strip']) {
+        if (moon) M.draw(this.panels, t);
+        else {
+            A.drawCentre(this.panels.centre.p, t.centre);
+            A.drawLeft(this.panels.left.p, t.left);
+            A.drawRight(this.panels.right.p, t.right);
+            if (this.panels.strip) A.drawStrip(this.panels.strip.p, t.strip);
+        }
+        for (const k of Object.keys(this.panels)) {
             const P = this.panels[k], out = P.p.take();
             if (P.bands) this._sendBands(P, out);
             else if (out.whole) this.cr.pixels(P.ref, null, buf(P.p.cv));
@@ -857,6 +958,7 @@ class ClassicCluster {
 
     /** The shift lights: lv 0..n lit, n+1 all red (the flash on), n+2 none (the flash off). Only what changes is sent. */
     _lights(d, lv) {
+        if (d.moon) { d.lv = lv; this._moonV(d); return; }
         if (lv !== d.lv && d.lights.length) {
             d.lv = lv;
             const n = d.lights.length, flash = lv > n;
@@ -913,7 +1015,7 @@ class ClassicCluster {
             d.glideNow = null; d.path = null; d.needleAt = ang;
         } else ang = needleNow(d, now);
         if (d.sentAng === undefined || Math.abs(ang - d.sentAng) >= MOTION_MIN_DEG) {
-            d.sentAng = ang; this.cr.set(d.needle, { rotate: round2(ang) }); this.sends++;
+            d.sentAng = ang; this.cr.set(d.needle, { rotate: round2(d.moon ? M.angle(ang) : ang) }); this.sends++;
         }
         if (!d.pre) return;
         if (d.path && !this.sweep) {
@@ -929,10 +1031,11 @@ class ClassicCluster {
             }
         });
         const rpm = (ang - F.A0) / (F.A1 - F.A0) * (d.spec.max || 8000);
+        if (d.moon) { d.lit = M.blocksLit(rpm, d.spec.max, d.lit); this._moonV(d); }
         d.nums.forEach((nm) => {
             const sc = Math.round(PL.numeralScale(rpm, nm.n) * 1000) / 1000;
             if (Math.abs(sc - nm.s) >= SCALE_MIN || (sc !== nm.s && sc === Math.round(PL.numeralScale(-1, nm.n) * 1000) / 1000)) {
-                nm.s = sc; this.cr.set(nm.ref, { sx: sc, sy: sc }); this.sends++;
+                nm.s = sc; this.cr.set(nm.ref, nm.fades ? { sx: sc, sy: sc, opacity: M.numeralOpacity(sc, nm.red) } : { sx: sc, sy: sc }); this.sends++;
             }
         });
     }
@@ -1017,7 +1120,7 @@ function arcTexts(s, v, sweep) {
     const up = (x) => String(x == null ? '' : x).toUpperCase();
     return {
         centre: { gear: sweep ? '88' : (v.gearText || '-'), speed: sweep ? '888' : (v.speedText == null ? '---' : fit(String(v.speedText), 3, '---')), unit: s.units === 'kmh' ? 'KM/H' : 'MPH' },
-        left: { oil: T(v.oilC), cool: T(v.coolC), tu, oilWarn: v.oilC >= 130, coolWarn: v.coolC >= 112, fuel: v.fuel, range: up(v.rangeText || '---'),
+        left: { oil: T(v.oilC), cool: T(v.coolC), tu, oilWarn: v.oilC >= 130, coolWarn: v.coolC >= 112, fuel: v.fuel, intake: T(v.iatC) === '--' ? '--' : T(v.iatC) + tu,
             lowFuel: v.rangeKm != null && isFinite(v.rangeKm) ? v.rangeKm < A.LOW_RANGE_KM : v.fuel != null && isFinite(v.fuel) && v.fuel < 0.1 },
         right: { boost, torque: s.torqueShow && s.boostStyle !== 'bar' ? tq : null, tq: lb ? 'LB-FT' : 'NM', odo: up(v.odoText || '---'), peak: v.peakPsi >= 1 ? 'PEAK ' + Math.round(v.peakPsi) : '',
             bar: s.boostStyle === 'bar', psi: sweep ? A.BOOST_BAR.max : v.boostPsi, peakPsi: sweep ? 0 : v.peakPsi },
@@ -1037,6 +1140,9 @@ function shiftLevel(rpm, redline) {
 
 /** At the redline (11) the lights flash: 11 on, 12 off, FLASH_HZ times a second. */
 function flashed(lv, now) { return lv === 11 && Math.floor(now / 1000 * FX.FLASH_HZ * 2) % 2 ? 12 : lv; }
+
+/** The arc style's readout panels: our own bottom row only where BMW's bar is covered (no layer over it at all otherwise). */
+const PANELS = (s) => (A.stripShrinks(s.bottomStrip) ? ['centre', 'left', 'right'] : ['centre', 'left', 'right', 'strip']);
 
 /** Run fn on a later turn of the event loop, so the HMI's events get in between. */
 const later = (fn) => setTimeout(fn, 0);

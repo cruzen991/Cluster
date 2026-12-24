@@ -61,12 +61,13 @@ mgu.run({
             demo: settings.get('demo') === 'on',
             retake: settings.get('retake') === true,
             style: 'arc',
+            layout: settings.get('layout') === 'moon' ? 'moon' : 'arc',                                // 0.22.0 (moon.js)
             torqueUnit: 'lbft',
             torqueShow: false,                       // 0.15.1: the torque readout is gone (its code stays, off)
             needleResponse: settings.get('needleResponse') === 'smooth' ? 'smooth' : 'fast',       // 0.19.0 (needlepath.js)
-            bottomStrip: ['letter', 'open', 'gear', 'nogear'].indexOf(settings.get('bottomStrip')) >= 0 ? settings.get('bottomStrip') : 'covered',
+            bottomStrip: 'open',                     // 0.22.0: BMW's own bottom bar always shows (covered, the cluster draws black boxes)
             notch: settings.get('notch') !== false,
-            arcBg: ['grid', 'duskTop'].indexOf(settings.get('arcBg')) >= 0 ? settings.get('arcBg') : 'dusk',
+            arcBg: ['grid', 'duskTop', 'streaks'].indexOf(settings.get('arcBg')) >= 0 ? settings.get('arcBg') : 'dusk',
             shift: settings.get('shift') !== false,
             boostStyle: settings.get('boostStyle') === 'bar' ? 'bar' : 'number',    // 0.16.0
             needles: 'preload',                      // falls back to rotating by itself if the renderer refuses (cluster.js)

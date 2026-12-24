@@ -252,7 +252,7 @@ for (const st of ['tech']) {
     assert(top < 20, 'black at the top (' + top + ')');
     assert(bottom > 60, 'red lines near the bottom (' + bottom + ')');
     const bg2 = require('./app.json').settings.find((x) => x.key === 'arcBg');
-    assert(bg2 && bg2.default === 'dusk' && bg2.options.map((o) => o[0]).join() === 'dusk,duskTop,grid', 'Dusk (default), Dusk from the top, Horizon grid');
+    assert(bg2 && bg2.default === 'dusk' && bg2.options.map((o) => o[0]).join() === 'dusk,duskTop,streaks,grid', 'Dusk (default), Dusk from the top, Speed streaks, Horizon grid');
     assert(bg2.aliases.graphite === 'dusk' && bg2.aliases.twin === 'dusk' && bg2.reset, 'a removed choice saved before: Dusk');
     assert.deepStrictEqual(Object.keys(A.BACKGROUNDS), bg2.options.map((o) => o[0]), 'a picture for every choice');
     for (const k of ['dusk']) {
@@ -303,7 +303,7 @@ for (const st of ['tech']) {
     assert(spec.settings.find((x) => x.key === 'theme').hidden, 'the colour theme kept, not offered');
     assert.strictEqual(spec.credits, false);
     const shown = spec.settings.filter((x) => !x.hidden).map((x) => x.key);
-    assert.deepStrictEqual(shown, ['on', 'arcBg', 'boostStyle', 'notch', 'units', 'tempUnit', 'redline', 'needleResponse', 'directLink', 'sweep', 'shift', 'bottomStrip', 'retake', 'demo']);
+    assert.deepStrictEqual(shown, ['on', 'layout', 'arcBg', 'boostStyle', 'notch', 'units', 'tempUnit', 'redline', 'needleResponse', 'directLink', 'sweep', 'shift', 'retake', 'demo']);
     assert(spec.settings.every((x) => !/Arc style/.test(x.label)), 'no "Arc style" in a label');
 }
 
@@ -705,6 +705,15 @@ const PL = require('./preload');
 }
 
 /* the cluster pre-loaded, with a stand-in client: what it sends at start and while driving */
+/** fn once cl's build has drawn its layers (however long this machine takes), and a turn or two more. */
+function whenBuilt(cl, fn) {
+    const was = cl.dials, t0 = Date.now();
+    (function look() {
+        if (cl.dials && cl.dials !== was) return setTimeout(fn, 150);
+        assert(Date.now() - t0 < 20000, 'the layers drawn');
+        setTimeout(look, 10);
+    })();
+}
 function preloadDrive(done) {
     const lerpA = (r) => F.A0 + (F.A1 - F.A0) * r / 8000;
     const C = require('./cluster');
@@ -724,7 +733,7 @@ function preloadDrive(done) {
     const cl = new C.ClassicCluster({ log: { info() {}, warn() {} }, settings: () => s, app: 'test' });
     cl.cr = fake; cl.enabled = true; cl.state = { target: 'shown', reason: '', layers: {}, why: {}, budget: '' };
     cl.build();
-    setTimeout(() => {
+    whenBuilt(cl, () => {
         const made = sent.filter((m) => ['image', 'effect'].includes(m.op));
         assert(made.length > 8 && made.length <= 64, made.length + ' layers');
         assert.strictEqual(sent.filter((m) => m.op === 'asset').length, 4, 'atlases: 96 px, 77 px (oil, coolant), the speed, the gear');
@@ -842,6 +851,20 @@ function preloadDrive(done) {
         }, 50);
     }, 200);
 }
+/* the speed streaks (0.22.0): the same each time, black along the bottom, held back behind the side readouts */
+{
+    const A = require('./arc'), a = A.background('streaks'), b = A.background('streaks'), at = (x, y) => a.d[(y * A.BG_W + x) * 4];
+    assert(Buffer.from(a.d.buffer).equals(Buffer.from(b.d.buffer)), 'the same picture every time');
+    let bottom = 0, lit = 0, most = 0, calm = 0;
+    for (let y = 0; y < A.BG_H; y++) for (let x = 0; x < A.BG_W; x++) {
+        const r = at(x, y);
+        if (y >= 245) bottom = Math.max(bottom, r);
+        if (r > 60) lit++;
+        most = Math.max(most, r);
+        if (y > 90 && y < 230 && ((x > 95 && x < 225) || (x > 735 && x < 865))) calm = Math.max(calm, r);
+    }
+    assert(bottom === 0 && most > 180 && lit > 1500 && calm < 110, JSON.stringify({ bottom, most, lit, calm }));
+}
 /* the tach's bezel and the gear's D (0.16.2) */
 {
     const A = require('./arc'), PL = require('./preload');
@@ -925,7 +948,7 @@ function barDrive(done) {
     const cl = new C.ClassicCluster({ log: { info() {}, warn() {} }, settings: () => s, app: 'test' });
     cl.cr = fake; cl.enabled = true; cl.state = { target: 'shown', reason: '', layers: {}, why: {}, budget: '' };
     cl.build();
-    setTimeout(() => {
+    whenBuilt(cl, () => {
         const made = sent.filter((m) => ['image', 'effect'].includes(m.op));
         assert(made.length <= 64, made.length + ' layers');
         assert.strictEqual(sent.filter((m) => m.op === 'asset').length, 5, 'a fifth atlas: the bar\'s 60 px figures');
@@ -1015,7 +1038,7 @@ function barDrive(done) {
     const fam = (k) => k.split('#')[0];
     const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
     const vals = {
-        drawLeft: [{ oil: '208', cool: '194', tu: '°F', fuel: 0.04, range: '38 MI', lowFuel: true }, { oil: '--', cool: '100', tu: '°C', fuel: 0.6, range: '212 MI' }],
+        drawLeft: [{ oil: '208', cool: '194', tu: '°F', fuel: 0.04, intake: '95°F', lowFuel: true }, { oil: '--', cool: '100', tu: '°C', fuel: 0.6, intake: '--' }],
         drawRight: [{ boost: '12', torque: null, tq: 'LB-FT', odo: '41,820 MI', peak: 'PEAK 18' }, { boost: '12', torque: '350', tq: 'LB-FT', odo: '41,820 MI', peak: '' },
             { bar: true, boost: '12', psi: 12, peak: 'PEAK 18', peakPsi: 18, odo: '41,820 MI', torque: null }],
         drawCentre: [{ gear: 'D4', speed: '888', unit: 'MPH' }, { gear: 'S4', speed: '0', unit: 'KM/H' }],
@@ -1053,12 +1076,12 @@ function barDrive(done) {
     assert(t({ outsideC: 3 }).strip.ice && t({ outsideC: -10 }).strip.ice && !t({ outsideC: 3.5 }).strip.ice && !t({ outsideC: null }).strip.ice, 'ice at 3 C / 37 F');
     const count = (cv, q, col) => { let n = 0; for (let y = q.y; y < q.y + q.h; y++) for (let x = q.x; x < q.x + q.w; x++) { const i = (y * cv.w + x) * 4; if (cv.d[i + 3] > 200 && Math.abs(cv.d[i] - col[0]) < 30 && Math.abs(cv.d[i + 1] - col[1]) < 30 && Math.abs(cv.d[i + 2] - col[2]) < 30) n++; } return n; };
     const L = new A.Panel(540, 500);
-    A.drawLeft(L, { oil: '208', cool: '194', tu: '°F', fuel: 0.04, range: '38 MI', lowFuel: true });
-    assert(count(L.cv, { x: 0, y: 436, w: 540, h: 56 }, A.AMBER) > 150, 'the range amber');
-    const pumpCols = (() => { let n = 0; for (let x = 0; x < 230; x++) for (let y = 450; y < 480; y++) if (L.cv.d[(y * 540 + x) * 4 + 3] > 200) { n++; break; } return n; })();
-    assert(pumpCols > 15, 'a pump before the range');
+    A.drawLeft(L, { oil: '208', cool: '194', tu: '°F', fuel: 0.04, intake: '95°F', lowFuel: true });
+    assert(count(L.cv, { x: 135, y: 400, w: 270, h: 28 }, A.AMBER) > 90, 'the fuel bar amber');
+    const pumpCols = (() => { let n = 0; for (let x = 60; x < 100; x++) for (let y = 402; y < 428; y++) if (L.cv.d[(y * 540 + x) * 4 + 3] > 200) { n++; break; } return n; })();
+    assert(pumpCols > 15, 'a pump before E');
     const N = new A.Panel(540, 500);
-    A.drawLeft(N, { oil: '208', cool: '194', tu: '°F', fuel: 0.6, range: '212 MI' });
+    A.drawLeft(N, { oil: '208', cool: '194', tu: '°F', fuel: 0.6, intake: '95°F' });
     assert.strictEqual(count(N.cv, { x: 0, y: 380, w: 540, h: 112 }, A.AMBER), 0, 'no amber when not low');
     const S = new A.Panel(800, 60);
     A.drawStrip(S, { outside: '34°F', ice: true, mode: 'SPORT', theme: 'red', intake: '95°F' });
@@ -1103,7 +1126,7 @@ function themeDrive(done) {
     const cl = new C.ClassicCluster({ log: { info() {}, warn() {} }, settings: () => s, app: 'test' });
     cl.cr = fake; cl.enabled = true; cl.state = { target: 'shown', reason: '', layers: {}, why: {}, budget: '' };
     cl.build();
-    setTimeout(() => {
+    whenBuilt(cl, () => {
         let t = Date.now(), seq = 0;
         const feed = (mode) => {
             cl.update({ speed: 50, rpm: 3000, fuel: 0.5, oil: 0.5, oilC: 95, coolC: 90, boost: 0.5, boostPsi: 5, torqueNm: 200, iatC: 30, outsideC: 15,
@@ -1138,7 +1161,131 @@ function themeDrive(done) {
         assert(!sent.slice(sent.length - 200).some((m) => m.op === 'image' || m.op === 'drop'), 'no layers made or dropped');
         if (process.env.DBG) console.log('mode change bytes', bytes);
         done();
-    }, 300);
+    });
 }
 
-preloadDrive(() => barDrive(() => themeDrive(() => console.log('arc cluster self-check ok'))));
+/* ---------- the Half Moon layout (0.22.0, moon.js) ---------- */
+{
+    const M = require('./moon'), F = require('./faces'), A = require('./arc');
+    // needle: the ends of Arc's dial are the ends of this arc
+    assert.strictEqual(M.angle(F.A0), -M.SPAN); assert.strictEqual(M.angle(F.A1), M.SPAN); assert(Math.abs(M.angle((F.A0 + F.A1) / 2)) < 1e-9);
+    // blocks: one per 100 rpm, none for nonsense, and a steady rpm between two never flickers
+    assert.strictEqual(M.blocksLit(5200, 8000, 0), 52); assert.strictEqual(M.blocksLit(0, 8000, 9), 0); assert.strictEqual(M.blocksLit(9999, 8000, 0), 80);
+    [NaN, null, undefined, -50].forEach((x) => assert.strictEqual(M.blocksLit(x, 8000, 3), 0));
+    let was = M.blocksLit(850, 8000, 8), flips = 0;
+    for (let i = 0; i < 50; i++) { const n = M.blocksLit(850 + (i % 2 ? 9 : -9), 8000, was); if (n !== was) flips++; was = n; }
+    assert(flips <= 1, 'a steady rpm between two blocks: ' + flips + ' changes');
+    // the shader's twin: lit up to the needle, dark past it, red blocks from the redline
+    const S = M.arcSpec({ max: 8000, redline: 7000, shift: true }), col = [1, 0.15, 0.15];
+    const at = (rpm, r, u) => { const a = (-M.SPAN + 2 * M.SPAN * rpm / 8000) * Math.PI / 180; return M.arcShade(S, u, col, S.cx + r * Math.sin(a), S.cy - r * Math.cos(a)); };
+    const mid = M.R - M.BAND / 2;
+    assert(at(3050, mid, [52, 0])[0] > 150 && at(5150, mid, [52, 0])[1] > 150, 'lit, the last nearly white');
+    assert(at(5250, mid, [52, 0])[0] < 60 && at(5250, mid, [52, 0])[3] > 250, 'the next one unlit');
+    assert(at(7050, mid, [0, 0])[0] > 100, 'red past the redline');
+    const light = (i, lv) => at(5000 + i * 200 + 100, M.R + 29, [30, lv]);
+    assert(light(0, 1)[1] > 200 && light(1, 1)[1] < 60, 'one shift light');
+    assert(light(0, 11)[0] > 240 && light(9, 11)[0] > 240, 'all red at the redline'); assert(light(9, 12)[0] < 60, 'and off again');
+    assert.strictEqual(M.arcSpec({ max: 8000, redline: 7000, shift: false }).lights, 0);
+    // nothing of it under the driver camera (x 740-1160, y < 147), in BMW's gear letter window, or off the panel
+    const boxes = Object.keys(M.PANELS).map((k) => M.PANELS[k]).concat(Object.keys(M.FIELDS).map((k) => M.FIELDS[k].q), M.BAR.q);
+    boxes.forEach((q) => {
+        assert(q.x >= 0 && q.y >= 0 && q.x + q.w <= 1920 && q.y + q.h <= 720, 'on the panel ' + JSON.stringify(q));
+        assert(q.y + q.h <= 646, 'clear of BMW\'s bottom bar ' + JSON.stringify(q));
+    });
+    assert(M.ARC.y + M.ARC.h <= 646);
+    assert(M.CY - M.R - 14 >= 160, 'the arc under the driver camera (ends at about y 147)');
+    // the backgrounds black where BMW's bar starts
+    Object.keys(A.BACKGROUNDS).forEach((k) => { const b = M.shadeBackground(A.openBackground(A.background(k), k)), y = M.BOTTOM / 2 - 1; for (let x = 0; x < b.w; x++) for (let c = 0; c < 3; c++) assert(b.d[(y * b.w + x) * 4 + c] <= 1, k + ' black at the bar'); });
+    for (let x = 740; x <= 1160; x += 10) for (let y = 140; y < 147; y++) assert(M.arcShade(S, [80, 11], col, x - M.ARC.x, y - M.ARC.y)[3] < 40, 'under the camera');
+}
+/* BMW's bottom bar uncovered on every background (0.22.0): no layer over it, black where it starts */
+function openDrive(done) {
+    const A = require('./arc'), C = require('./cluster'), kinds = Object.keys(A.BACKGROUNDS), all = [];
+    kinds.forEach((k) => ['pre', 'rotate'].forEach((m) => all.push([k, m])));
+    (function one() {
+        const c = all.shift();
+        if (!c) return done();
+        let next = 1; const made = new Map(), px = new Map();
+        const add = (o) => { made.set(next, o); return next++; };
+        const fake = { image: add, effect: add, asset: () => next++, pixels(r, q, d) { if (!px.has(r)) px.set(r, d); return true; }, set() {}, uniform() {}, bind() {}, drop() {} };
+        const s = { on: true, style: 'arc', layout: 'arc', torqueUnit: 'lbft', torqueShow: false, shift: true, units: 'mph', tempUnit: 'f', redline: 7000, sweep: false, backdrop: 'full',
+            tank: 59, dx: 0, dy: 0, needles: 'preload', retake: false, notch: true, arcBg: c[0], boostStyle: 'number', bottomStrip: 'open' };
+        const cl = new C.ClassicCluster({ log: { info() {}, warn() {} }, settings: () => s, app: 'test' });
+        if (c[1] === 'rotate') cl.preloadOff = 'too many layers';
+        cl.cr = fake; cl.enabled = true; cl.state = { target: 'shown', reason: '', layers: {}, why: {}, budget: '' };
+        cl.build();
+        whenBuilt(cl, () => {
+            // a dial's rotating layers have their place unturned; none of what they show reaches further
+            made.forEach((o) => assert(o.y + o.h <= 658, c + ': a layer over BMW\'s bar ' + JSON.stringify([o.x, o.y, o.w, o.h])));
+            const o = made.get(cl.refs.back), d = px.get(cl.refs.back);
+            assert.strictEqual(o.h, 658);
+            for (let i = (o.ih - 1) * o.iw * 4; i < d.length; i += 4) assert(d[i] <= 1 && d[i + 1] <= 1 && d[i + 2] <= 1, c + ' black at the bar');
+            let lum = 0; for (let i = 0; i < d.length; i += 4) lum = Math.max(lum, d[i]);
+            assert(lum > 60, c + ': the background still there: ' + lum);
+            cl.update({ speed: 50, rpm: 2000, fuel: 0.5, oilC: 95, coolC: 90, boostPsi: 5, iatC: 30, outsideC: 1, speedText: '50', gearText: 'D3', rangeText: '200 mi', odoText: '1 mi', modeText: 'Sport', live: true, rpmSeq: 1, rpmEvery: 100 });
+            cl.tick(33, Date.now() + 1000);
+            assert(!cl.panels.strip);
+            one();
+        });
+    })();
+}
+function moonDrive(done) {
+    const M = require('./moon'), C = require('./cluster');
+    let next = 1; const sent = [], live = new Map();
+    const add = (op) => (o) => { const r = next++; live.set(r, op); sent.push({ op, ref: r, o }); return r; };
+    const fake = { image: add('image'), effect: add('effect'), asset: add('asset'),
+        pixels(ref, rects, px) { sent.push({ op: 'pixels', ref, bytes: px.length }); return true; }, set(ref, o) { assert(live.has(ref)); sent.push({ op: 'set', ref, o }); },
+        uniform(ref, name, v) { assert(live.has(ref)); sent.push({ op: 'uniform', ref, name, v }); }, bind(ref, n, a) { assert(live.has(a)); sent.push({ op: 'bind', ref }); }, drop(ref) { live.delete(ref); sent.push({ op: 'drop', ref }); } };
+    const s = { on: true, style: 'arc', layout: 'moon', torqueUnit: 'lbft', torqueShow: false, shift: true, units: 'mph', tempUnit: 'f', redline: 7000, sweep: false, backdrop: 'full',
+        tank: 59, dx: 0, dy: 0, needles: 'preload', retake: false, notch: true, arcBg: 'streaks', boostStyle: 'number', bottomStrip: 'covered' };
+    const cl = new C.ClassicCluster({ log: { info() {}, warn() {} }, settings: () => s, app: 'test' });
+    cl.cr = fake; cl.enabled = true; cl.state = { target: 'shown', reason: '', layers: {}, why: {}, budget: '' };
+    cl.build();
+    whenBuilt(cl, () => {
+        assert(cl.dials.tach.moon, 'half moon');
+        const mem = sent.filter((m) => m.op === 'image' || m.op === 'asset').reduce((a, m) => a + (m.o.iw || m.o.w) * (m.o.ih || m.o.h) * (m.o.format === 'r8' ? 1 : 4) * 2, 0);
+        assert(live.size <= 40, live.size + ' layers and assets');
+        assert(mem < 7 * 1048576, 'the renderer\'s memory: ' + (mem / 1048576).toFixed(2) + ' MB');
+        // BMW's bottom bar left uncovered, though the setting here says covered: no layer of ours reaches into it
+        sent.filter((m) => m.op === 'image' || m.op === 'effect').forEach((m) => assert(m.o.y + m.o.h <= 658, 'a layer over BMW\'s bottom bar: ' + JSON.stringify([m.o.x, m.o.y, m.o.w, m.o.h])));
+        assert(!Object.keys(cl.refs).some((k) => /^stripCover/.test(k)), 'nothing covers it');
+        let t = Date.now(), seq = 0;
+        const feed = (rpm, mode) => {
+            cl.update({ speed: 50, rpm, fuel: 0.5, oilC: 95, coolC: 90, boostPsi: 10, iatC: 30, outsideC: 15, speedText: String(Math.round(rpm / 60)), gearText: 'D3', rangeText: '200 mi', odoText: '1 mi',
+                modeText: mode || 'Sport', live: true, rpmSeq: ++seq, rpmEvery: 100 });
+            for (let k = 0; k < 6; k++) { t += 100 / 6; if (k % 2) cl.tick(33, t); cl.motion(t); }
+        };
+        for (let i = 0; i < 12; i++) feed(1500);
+        let n0 = sent.length;
+        for (let r = 1500; r <= 7100; r += 100) feed(r);
+        const top = cl.dials.tach.lit; assert(top >= 68 && top <= 71, 'blocks at 7100 rpm (capped at the redline): ' + top);
+        for (let r = 7100; r >= 2000; r -= 200) feed(r);
+        for (let i = 0; i < 15; i++) feed(2000);
+        assert(Math.abs(cl.dials.tach.lit - 20) <= 1, 'and back: ' + cl.dials.tach.lit);
+        const drive = sent.slice(n0);
+        assert.strictEqual(drive.filter((m) => m.op === 'pixels').length, 0, 'a pull to the redline and back sends no pixels at all');
+        const V = drive.filter((m) => m.name === 'u_v' && m.ref === cl.refs.dial).map((m) => m.v);
+        assert(V.some((v) => v[1] === 11) && V.some((v) => v[1] === 12), 'the lights flash at the redline');
+        // drive mode: one colour, the needle, the background; then back to Arc and to Half Moon again
+        n0 = sent.length; for (let i = 0; i < 4; i++) feed(2000, 'Eco Pro');
+        const u = sent.slice(n0).filter((m) => m.name === 'u_col' && m.ref === cl.refs.dial);
+        assert(u.length === 1 && u[0].v[2] > u[0].v[0], 'blocks blue');
+        assert.strictEqual(sent.slice(n0).filter((m) => m.op === 'pixels' && m.ref === cl.refs.needle).length, 1);
+        s.layout = 'arc'; cl.build();
+        whenBuilt(cl, () => {
+            assert(cl.dials.tach && !cl.dials.tach.moon && cl.dials.tach.pieces.length, 'Arc');
+            assert.strictEqual([...live.values()].filter((x) => x === 'asset').length, 4, 'only Arc\'s figures kept');
+            for (let i = 0; i < 4; i++) feed(3000, 'Comfort');
+            s.layout = 'moon'; cl.build();
+            whenBuilt(cl, () => {
+                assert(cl.dials.tach.moon); assert.strictEqual([...live.values()].filter((x) => x === 'asset').length, 3);
+                for (let i = 0; i < 4; i++) feed(3000, 'Comfort');
+                // an older cluster-render: Arc, turning layer
+                cl.preloadOff = 'too many layers'; cl.build();
+                whenBuilt(cl, () => { assert(!cl.dials.tach.moon && cl.mode === 'rotate', 'falls back to Arc'); done(); });
+            });
+        });
+    });
+}
+
+preloadDrive(() => barDrive(() => themeDrive(() => moonDrive(() => openDrive(() => console.log('arc cluster self-check ok'))))));

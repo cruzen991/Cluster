@@ -13,19 +13,20 @@ tachometer in the middle, the speed and gear inside it, and big readouts either 
   over the last 2,000 rpm, all flashing red from the redline).
 - **Centre:** the speed, large, and the gear under it: `D4` in drive, `S4` with the lever in the sport gate, and the
   number alone while shifting by hand. The D has a round bowl, so it doesn't read as an O.
-- **Left:** oil and coolant temperature, a fuel bar and the range.
+- **Left:** oil and coolant temperature, a fuel bar and the intake air temperature.
 - **Right:** boost, with the drive's peak beside its label, and the odometer. Optionally boost as
   [a number and a segmented bar](docs/arc-boost-bar.png) (0-25 psi, a segment a psi, red from 21, the peak an orange marker over it).
-- **Bottom row:** outside temperature, drive mode and intake air temperature.
-- **Warnings the stock cluster would show:** low fuel (range under 40 miles): the range, its bar and E turn amber
-  with a pump icon; ice (outside 37 °F / 3 °C or colder): the outside temperature turns ice blue with a snowflake.
-- **Drive-mode colours:** the needle, the lit rev arc, the background's glow and the mode's name follow the drive
+- **Bottom:** BMW's own bar stays uncovered (clock, range, outside temperature, drive mode, gear, warning lights), so
+  the cluster has no reason to draw its black boxes over the layout; the backgrounds end in black there.
+- **Warnings the stock cluster would show:** low fuel (range under 40 miles): the fuel bar and E turn amber,
+  with a pump icon.
+- **Drive-mode colours:** the needle, the lit rev arc and the background's glow follow the drive
   mode: [orange in Comfort, red in Sport and Sport Plus, blue in Eco Pro](docs/arc-modes.png) (red in Adaptive).
   The redline marks, shift lights and boost bar keep their colours. A mode change re-sends those pictures, about
   1.8 MB, once.
 - **Backgrounds:** Dusk (above, the default), [Dusk from the top](docs/arc-dusk-top.png) (the red coming down from
-  the top, pure black along the bottom so BMW's seat-belt light and gear letter show without black boxes round
-  them) or [Horizon grid](docs/arc-grid.png).
+  the top), [Speed streaks](docs/arc-streaks.png) or [Horizon grid](docs/arc-grid.png).
+- **A second layout, [Half Moon](docs/half-moon.png):** one wide arc of blocks that light up a hundred rpm at a time.
 
 The stock gauges are hidden while it is on; BMW's warning and indicator lights stay on top. Developed on a G20
 M340i.
@@ -52,7 +53,8 @@ needed. If it does not run, please open an issue with what the Store or the app'
 | Setting | |
 |---|---|
 | Show on the cluster | on / off (also the app's first button); off stays off across restarts |
-| Background | Dusk (default), Dusk from the top, or Horizon grid |
+| Layout | Arc (default: the round tach), or Half Moon: one wide arc of blocks that light up a hundred rpm at a time, the speed large under it and always clear of the driver camera |
+| Background | Dusk (default), Dusk from the top, Speed streaks, or Horizon grid |
 | Boost readout | *Number* (default), or *Number and bar*: the figures smaller, a segmented bar under them |
 | Driver camera above the cluster | on (default): the tach is placed so no tick sits under the Driving Assistant Professional camera; off for the full-size tach |
 | Speed | mph or km/h |
@@ -62,12 +64,12 @@ needed. If it does not run, please open an issue with what the Store or the app'
 | Direct engine link (beta) | off (default); on reads the engine speed from the engine unit over the car's own network, for more readings a second (below). Off while a flash or logging tool (MHD, BimmerCode) is connected |
 | Needle sweep at start | on / off (the *Needle sweep* button sweeps on demand) |
 | Shift lights | on / off |
-| Bottom strip (test) | *Covered* (default) or one of the test modes that leave parts of BMW's own bottom bar uncovered (below) |
 | Retry after BMW pop-ups | off (default): wait for BMW's own content to leave the panel rather than retrying against it |
 | Demo data on the cluster | off (default); on shows made-up values, for testing parked |
 
 Fixed, no longer settings: Arc style only, boost as gauge pressure, a 59 l tank (the M340i's), pre-loaded drawing,
-the needle updated 60 times a second, no torque readout, the stock gauges always hidden.
+the needle updated 60 times a second, no torque readout, the stock gauges always hidden,
+BMW's bottom bar always shown.
 
 ## Turning it on and off
 
@@ -159,17 +161,16 @@ The signal decoding is the idrive7-apps kit's (`kit/runtime/car.js`).
   background 150; the kit's default is PRIO_LOW, 200), and a full memory collection, which pauses the app, runs
   only when memory has grown (the kit used to force one every 1.5 s while the app's screen was open). The app's
   screen shows how many needle frames ran late (over 25 ms) in the last minute and the longest gap.
-- **BMW's black box:** on a G20 the cluster draws a black box at x 1406-1597, y 342-419 while a layout covers BMW's
-  gear letter in the bottom strip. Nothing important is
-  drawn there: boost sits above it. *Bottom strip → Open over BMW's gear letter only* leaves that 80x60 letter
-  uncovered (x 1380-1460, y 660-720), which should stop the box altogether; the other test modes open more of
-  the strip.
+- **BMW's black boxes:** a cluster whose own bottom bar is covered draws solid black boxes over a layout (on a G20 at
+  x 1406-1597, y 342-419; M cars two more). From 0.22.0 no layer of either layout reaches below y 658 and nothing is
+  written below y 646, the measure other cluster projects confirmed on cars.
 
 ## Files
 
 | Path | |
 |---|---|
 | `apps/mx_classic_cluster/arc.js` | the Arc layout: the dial, the growing numerals, the readout panels, the backgrounds |
+| `apps/mx_classic_cluster/moon.js` | the Half Moon layout: the blocks and shift lights (one shader), its needle and readouts |
 | `apps/mx_classic_cluster/preload.js` | the pre-loaded drawing: the lit arc's pieces and covers, the lights, the glyph atlases and their shader |
 | `apps/mx_classic_cluster/cluster.js` | the layers on cluster-render, the needle's motion, the sweep |
 | `apps/mx_classic_cluster/main.js` | the app: car data, on/off, safety, its own screen |

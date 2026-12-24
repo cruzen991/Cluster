@@ -1,8 +1,8 @@
 {
   "id": "mx_classic_cluster",
   "title": "ARC Cluster",
-  "description": "Custom gauges on the instrument cluster: the Arc style (one tach, big readouts) and the Tech style (two dials)",
-  "version": "0.21.0",
+  "description": "Custom gauges on the instrument cluster: the Arc layout (a round tach, big readouts) and Half Moon (a wide arc of blocks)",
+  "version": "0.22.0",
   "priority": "PRIO_MEDIUM",
   "backgroundPriority": 150,
   "vendor": "custom",
@@ -84,6 +84,22 @@
       "default": true
     },
     {
+      "key": "layout",
+      "label": "Layout",
+      "type": "choice",
+      "default": "arc",
+      "options": [
+        [
+          "arc",
+          "Arc (round dial)"
+        ],
+        [
+          "moon",
+          "Half Moon (wide arc of blocks)"
+        ]
+      ]
+    },
+    {
       "key": "arcBg",
       "label": "Background",
       "type": "choice",
@@ -96,6 +112,10 @@
         [
           "duskTop",
           "Dusk from the top"
+        ],
+        [
+          "streaks",
+          "Speed streaks"
         ],
         [
           "grid",
@@ -212,34 +232,6 @@
       "label": "Shift lights",
       "type": "bool",
       "default": true
-    },
-    {
-      "key": "bottomStrip",
-      "label": "Bottom strip (test)",
-      "type": "choice",
-      "default": "covered",
-      "options": [
-        [
-          "covered",
-          "Covered (default)"
-        ],
-        [
-          "letter",
-          "Open over BMW's gear letter only (80 x 60, bottom right)"
-        ],
-        [
-          "open",
-          "Open: the car's own bar shows"
-        ],
-        [
-          "gear",
-          "Open over the car's gear and drive mode only"
-        ],
-        [
-          "nogear",
-          "Open except over the gear and drive mode"
-        ]
-      ]
     },
     {
       "key": "retake",
